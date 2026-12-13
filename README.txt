@@ -22,6 +22,11 @@ NOTES
   after your first tap.
 - Best score, last score, best streak, runs and mute setting are saved in
   the browser's localStorage on this device only.
+- Difficulty now ramps on score (top speed/density at 3,500 points),
+  not on elapsed time. The first threat arrives after ~2.5 seconds of
+  grace, gates never spawn closer than 0.8s apart at spawn speed
+  (~0.70s realized minimum), and on a crash the ship breakup shows for
+  ~380ms before the Run over card appears.
 - This is the generic no-SDK share build. Portal submissions (CrazyGames,
   GamePix) need separate packages with exactly one portal SDK each; that
   is a later, separate job.

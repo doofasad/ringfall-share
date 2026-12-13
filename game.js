@@ -24,6 +24,16 @@ var FLIP_TIME = 0.22;
 var START_SPEED = 1.55;
 var MAX_SPEED = 3.45;
 var RESTART_LOCKOUT_MS = 450;
+// Death reveal: the ship breakup plays for this long before the Run over
+// card lands (was effectively instant; ~380ms = the old ~180ms + ~200ms).
+var DEATH_REVEAL_MS = 380;
+// Minimum seconds between gates at spawn speed. With jitter never below
+// 1.0 this floors the realized gap at ~0.70s even if speed rises during
+// the lookahead — over 3x the 220ms flip (the old floor was 0.54s with a
+// 0.92 jitter dip, ~0.50s gate-to-gate and ~0.40s clear after a cluster).
+var MIN_GATE_INTERVAL = 0.8;
+// Score at which difficulty reaches its maximum (speed, density, shrink).
+var SCORE_FOR_MAX_DIFFICULTY = 3500;
 var SAVE_KEY = 'ringfall-save-v1';
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -129,12 +139,14 @@ var grazes = 0;
 var shards = [];
 var orbs = [];
 var particles = [];
+var debris = [];
 var floaters = [];
 
 var nextGateAngle = 0;
 var lastBlocked = 0;
 var blockedRunLength = 0;
 var crashAt = 0;
+var lostUiShown = false;
 var recorded = false;
 var lastHudKey = '';
 var finalStats = null;
@@ -144,7 +156,7 @@ var audio = null;
 function bestScore() { return memorySave.bestScore; }
 function unit() { return Math.max(120, Math.min(viewW || 360, viewH || 640)); }
 function centre() { return { x: viewW / 2, y: viewH * 0.54 }; }
-function shrinkScale() { return 1 - Math.min(0.16, runTime * 0.0012); }
+function shrinkScale() { return 1 - Math.min(0.16, (scoreFloat / SCORE_FOR_MAX_DIFFICULTY) * 0.16); }
 function innerRadius() { return unit() * 0.295 * shrinkScale(); }
 function outerRadius() { return unit() * 0.415 * shrinkScale(); }
 function probeRadius() { return Math.max(9, unit() * 0.032); }
@@ -154,14 +166,24 @@ function posAt(angle, frac) {
   return { x: c.x + Math.cos(angle) * r, y: c.y + Math.sin(angle) * r };
 }
 function ringPos(angle, ring) { return posAt(angle, ring); }
-function angularSpeed() { return Math.min(MAX_SPEED, START_SPEED + runTime * 0.02); }
-function gateInterval() { return Math.max(0.54, 0.95 - runTime * 0.0035); }
+// Difficulty is earned by score, never by the clock: holding a low
+// streak keeps a careful run gentle, while orb/graze-heavy play (higher
+// multiplier, faster scoring) climbs the ramp sooner.
+function difficulty() { return clamp(scoreFloat / SCORE_FOR_MAX_DIFFICULTY, 0, 1); }
+function angularSpeed() { return START_SPEED + (MAX_SPEED - START_SPEED) * difficulty(); }
+function gateInterval() { return Math.max(MIN_GATE_INTERVAL, 1.05 - difficulty() * 0.35); }
 function multiplier() { return 1 + Math.min(4, Math.floor(streak / 3)); }
 function objectCount() {
-  if (runTime < 12) return 1;
-  if (runTime < 35) return Math.random() < 0.6 ? 2 : 1;
+  if (scoreFloat < 500) return 1;
+  if (scoreFloat < 1400) return Math.random() < 0.75 ? 1 : 2;
+  if (scoreFloat < 2400) {
+    var r1 = Math.random();
+    if (r1 < 0.45) return 1;
+    if (r1 < 0.85) return 2;
+    return 3;
+  }
   var r = Math.random();
-  if (r < 0.35) return 1;
+  if (r < 0.3) return 1;
   if (r < 0.75) return 2;
   return 3;
 }
@@ -277,6 +299,39 @@ function updateFloaters(dt) {
   floaters = floaters.filter(function (f) { return f.life > 0; });
 }
 
+// Ship breakup on death: hull-colored shards that tumble away from the
+// crash point so what killed you stays readable during the reveal.
+function spawnDebris(x, y) {
+  var colors = ['#e8eef7', '#9fb4cc', '#f59e0b', '#7d94b4', '#ffffff'];
+  debris = [];
+  for (var i = 0; i < 8; i += 1) {
+    var a = Math.random() * TAU;
+    var v = 60 + Math.random() * 170;
+    var life = 0.55 + Math.random() * 0.35;
+    debris.push({
+      x: x, y: y,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      rot: Math.random() * TAU,
+      vr: (Math.random() - 0.5) * 14,
+      life: life, maxLife: life,
+      size: 5 + Math.random() * 8,
+      color: colors[i % colors.length]
+    });
+  }
+}
+function updateDebris(dt) {
+  var drag = Math.max(0, 1 - 1.6 * dt);
+  debris.forEach(function (d) {
+    d.life -= dt;
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    d.vx *= drag;
+    d.vy *= drag;
+    d.rot += d.vr * dt;
+  });
+  debris = debris.filter(function (d) { return d.life > 0; });
+}
+
 // ---- HUD / overlays (DOM) ----
 function pushHud(force) {
   var score = Math.floor(scoreFloat);
@@ -352,7 +407,7 @@ function spawnGate(atAngle) {
   var orbAngle = orbRing === blocked ? atAngle - clusterWidth / 2 - 0.55 : atAngle - 0.22;
   orbs.push({ angle: orbAngle, ring: orbRing, taken: false, seed: Math.random() * TAU });
 
-  var spacing = angularSpeed() * gateInterval() * (0.92 + Math.random() * 0.16);
+  var spacing = angularSpeed() * gateInterval() * (1 + Math.random() * 0.12);
   nextGateAngle = atAngle + spacing;
 }
 function spawnGatesAhead() {
@@ -384,12 +439,16 @@ function resetWorld(toPhase) {
   shards = [];
   orbs = [];
   particles = [];
+  debris = [];
   floaters = [];
   lastBlocked = 0;
   blockedRunLength = 0;
   recorded = false;
+  lostUiShown = false;
   finalStats = null;
-  nextGateAngle = probeAngle + 2.7;
+  // ~2.5s of grace before the first gate can reach the probe at start
+  // speed (4.0 rad / 1.55 rad/s), up from ~1.7s.
+  nextGateAngle = probeAngle + 4.0;
   spawnGatesAhead();
   phase = toPhase;
   lastTime = performance.now();
@@ -432,6 +491,8 @@ function endGame() {
   var p = posAt(probeAngle, ringFrac);
   burst(p.x, p.y, '#ffb35c', 26, 190, 0.7, 4);
   burst(p.x, p.y, '#ffffff', 12, 120, 0.5, 3);
+  spawnDebris(p.x, p.y);
+  addFloater(p.x, p.y - 18, 'CRASHED', '#ffb35c');
   sfxCrash();
   var isNewBest = finalScore > bestScore() && finalScore > 0;
   finalStats = {
@@ -445,10 +506,18 @@ function endGame() {
     recorded = true;
     try { recordRunSave(finalScore, maxStreak); } catch (e) {}
   }
+  pushHud(true);
+}
+
+// The Run over card is held back DEATH_REVEAL_MS so the breakup and the
+// killer rock stay visible first. Portal stop/interstitial fire with
+// the card; tap-to-restart lockout (450ms) still outlasts the reveal.
+function revealLost() {
+  if (lostUiShown || phase !== 'lost') return;
+  lostUiShown = true;
   portal.gameplayStop();
   portal.interstitial();
   setPhaseUi('lost');
-  pushHud(true);
 }
 function pauseGame() {
   if (phase !== 'playing') return;
@@ -1174,6 +1243,27 @@ function render() {
     ctx.restore();
   }
 
+  // ship breakup debris, tumbling away from the crash point
+  for (var dbi = 0; dbi < debris.length; dbi += 1) {
+    var dd = debris[dbi];
+    var dalpha = clamp(dd.life / dd.maxLife, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = dalpha;
+    ctx.translate(dd.x, dd.y);
+    ctx.rotate(dd.rot);
+    ctx.beginPath();
+    ctx.moveTo(dd.size, 0);
+    ctx.lineTo(-dd.size * 0.7, dd.size * 0.55);
+    ctx.lineTo(-dd.size * 0.4, -dd.size * 0.6);
+    ctx.closePath();
+    ctx.fillStyle = dd.color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(30, 58, 95, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // probe: small ship oriented along the orbit tangent, engine flame behind
   if (probeAlive) {
     var dispA = probeAngle + attractSpin;
@@ -1492,7 +1582,9 @@ function frame(now) {
   } else if (phase === 'lost') {
     var dt = Math.min(frameDt, 0.05);
     updateParticles(dt);
+    updateDebris(dt);
     updateFloaters(dt);
+    if (!lostUiShown && now - crashAt >= DEATH_REVEAL_MS) revealLost();
   }
 
   var visDt = Math.min(frameDt, 0.05);
@@ -1514,6 +1606,11 @@ window.__ringfall = {
   flip: flip,
   restart: restartRun,
   getPhase: function () { return phase; },
+  getPhaseUi: function () { return phaseUi; },
   getScore: function () { return Math.floor(scoreFloat); },
+  getDifficulty: function () { return difficulty(); },
+  getGateInterval: function () { return gateInterval(); },
+  getSpeed: function () { return angularSpeed(); },
+  getCrashAt: function () { return crashAt; },
   getSave: function () { return JSON.parse(JSON.stringify(memorySave)); }
 };
