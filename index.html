@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#05070f">
+<title>Ringfall</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="ringfall-root" id="app">
+  <section class="expandedHome">
+    <div class="play-surface" id="playSurface">
+      <canvas class="game-canvas" id="gameCanvas" aria-label="Ringfall game field. Tap or press Space to flip between the inner and outer rings."></canvas>
+
+      <div class="hud" data-block="Score HUD">
+        <div class="hud-score">
+          <div class="hud-label">SCORE</div>
+          <div class="hud-value" id="hudScore">0</div>
+          <div class="hud-sub" id="hudSub">BEST 0</div>
+        </div>
+        <div class="hud-controls">
+          <button type="button" class="hud-button" id="muteBtn" data-wabi-action="toggle-mute" aria-label="Mute sound">MUTE</button>
+          <button type="button" class="hud-button" id="pauseBtn" data-wabi-action="toggle-pause" aria-label="Pause game" style="display:none">PAUSE</button>
+          <button type="button" class="hud-button" id="restartBtn" data-wabi-action="restart-run" aria-label="Restart run" style="display:none">RESTART</button>
+        </div>
+      </div>
+
+      <div class="overlay ready" id="readyOverlay" data-block="Ready prompt">
+        <div class="panel ready-panel">
+          <div class="panel-title druk">RINGFALL</div>
+          <div class="ready-prompt">TAP TO LAUNCH</div>
+          <div class="panel-sub">Flip between orbits. Dodge asteroid rocks. Grab fusion fuel orbs to charge your streak and plasma trail, and graze rocks for bonus points.</div>
+          <div class="panel-sub" id="readyBest" style="display:none"></div>
+        </div>
+      </div>
+
+      <div class="overlay dim" id="pausedOverlay" data-block="Paused overlay" style="display:none">
+        <div class="panel solid">
+          <div class="panel-title">Paused</div>
+          <div class="panel-stats">
+            <div id="pausedScore">SCORE 0</div>
+            <div id="pausedBest">BEST 0</div>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="panel-button" id="resumeBtn" data-wabi-action="resume-game">RESUME</button>
+            <button type="button" class="panel-button secondary" id="restartFromPauseBtn" data-wabi-action="restart-from-pause">RESTART</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlay dim" id="lostOverlay" data-block="Game over overlay" style="display:none">
+        <div class="panel solid">
+          <div class="panel-title">Run over</div>
+          <div class="panel-stats">
+            <div id="lostScore">SCORE 0</div>
+            <div id="lostBest">BEST 0</div>
+            <div id="lostStats">GRAZES 0 · MAX STREAK 0</div>
+          </div>
+          <div class="panel-actions">
+            <button type="button" class="panel-button" id="retryBtn" data-wabi-action="retry-run">RETRY</button>
+          </div>
+          <div class="retry-hint">TAP ANYWHERE TO RETRY</div>
+        </div>
+      </div>
+
+      <div class="boot-fallback" id="bootError" data-block="Canvas fallback" style="display:none">
+        <div class="panel-title">Ringfall</div>
+        <div class="panel-sub">The game field could not start on this device.</div>
+        <button type="button" class="panel-button" id="bootRetryBtn" data-wabi-action="retry-canvas">TRY AGAIN</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script src="game.js"></script>
+</body>
+</html>
