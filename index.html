@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#05070f">
+<link rel="icon" href="data:,">
 <title>Ringfall</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -20,18 +21,17 @@
           <div class="hud-sub" id="hudSub">BEST 0</div>
         </div>
         <div class="hud-controls">
-          <button type="button" class="hud-button" id="muteBtn" data-wabi-action="toggle-mute" aria-label="Mute sound">MUTE</button>
-          <button type="button" class="hud-button" id="pauseBtn" data-wabi-action="toggle-pause" aria-label="Pause game" style="display:none">PAUSE</button>
-          <button type="button" class="hud-button" id="restartBtn" data-wabi-action="restart-run" aria-label="Restart run" style="display:none">RESTART</button>
+          <button type="button" class="hud-button" id="muteBtn" data-action="toggle-mute" aria-label="Mute sound">MUTE</button>
+          <button type="button" class="hud-button" id="pauseBtn" data-action="toggle-pause" aria-label="Pause game" style="display:none">PAUSE</button>
+          <button type="button" class="hud-button" id="restartBtn" data-action="restart-run" aria-label="Restart run" style="display:none">RESTART</button>
         </div>
       </div>
 
-      <div class="overlay ready" id="readyOverlay" data-block="Ready prompt">
-        <div class="panel ready-panel">
-          <div class="panel-title druk">RINGFALL</div>
-          <div class="ready-prompt">TAP TO LAUNCH</div>
-          <div class="panel-sub">Flip between orbits. Dodge asteroid rocks. Grab fusion fuel orbs to charge your streak and plasma trail, and graze rocks for bonus points.</div>
-          <div class="panel-sub" id="readyBest" style="display:none"></div>
+      <div class="overlay ready" id="readyOverlay" data-block="Title screen">
+        <div class="ready-stack">
+          <img class="ready-logo" id="readyLogo" src="sprites/logo.webp" alt="Ringfall" onerror="this.style.display='none'">
+          <div class="ready-prompt">TAP TO START</div>
+          <div class="ready-best" id="readyBest" style="display:none"></div>
         </div>
       </div>
 
@@ -43,8 +43,8 @@
             <div id="pausedBest">BEST 0</div>
           </div>
           <div class="panel-actions">
-            <button type="button" class="panel-button" id="resumeBtn" data-wabi-action="resume-game">RESUME</button>
-            <button type="button" class="panel-button secondary" id="restartFromPauseBtn" data-wabi-action="restart-from-pause">RESTART</button>
+            <button type="button" class="panel-button" id="resumeBtn" data-action="resume-game">RESUME</button>
+            <button type="button" class="panel-button secondary" id="restartFromPauseBtn" data-action="restart-from-pause">RESTART</button>
           </div>
         </div>
       </div>
@@ -58,16 +58,16 @@
             <div id="lostStats">GRAZES 0 · MAX STREAK 0</div>
           </div>
           <div class="panel-actions">
-            <button type="button" class="panel-button" id="retryBtn" data-wabi-action="retry-run">RETRY</button>
+            <button type="button" class="panel-button" id="retryBtn" data-action="retry-run">RETRY</button>
           </div>
-          <div class="retry-hint">TAP ANYWHERE TO RETRY</div>
+          <div class="tap-visual" aria-hidden="true"></div><div class="retry-hint">TAP ANYWHERE TO RETRY</div>
         </div>
       </div>
 
       <div class="boot-fallback" id="bootError" data-block="Canvas fallback" style="display:none">
         <div class="panel-title">Ringfall</div>
         <div class="panel-sub">The game field could not start on this device.</div>
-        <button type="button" class="panel-button" id="bootRetryBtn" data-wabi-action="retry-canvas">TRY AGAIN</button>
+        <button type="button" class="panel-button" id="bootRetryBtn" data-action="retry-canvas">TRY AGAIN</button>
       </div>
     </div>
   </section>

@@ -1,22 +1,75 @@
 /*
- * Ringfall — one-thumb orbital dodger (standalone share build).
- *
- * PORTAL = 'none': this generic build loads no portal SDK and makes no
- * network requests. Separate single-SDK portal packages (one portal per
- * build, never both in one bundle) would be a later, separate job; the
- * portal hooks below already fire at the right moments and are no-ops here.
+ * Ringfall — CrazyGames build (Full Implementation target).
+ * SDK v3 loaded in index.html head. All SDK calls are guarded so the
+ * game still runs off-portal (local preview) where init may not answer.
+ * muteAudio from SDK settings takes priority over the in-game mute.
  */
 'use strict';
 
-var PORTAL = 'none';
+var PORTAL = 'crazygames';
+var cgMuted = false;
+var cgLoadingStarted = false;
+var portalAdBusy = false;
+function cgSdk() { try { return window.CrazyGames && window.CrazyGames.SDK ? window.CrazyGames.SDK : null; } catch (e) { return null; } }
+function cgGame() { var s = cgSdk(); return s && s.game ? s.game : null; }
+function cgApplySettings() {
+  var g = cgGame();
+  if (!g || !g.settings) return;
+  cgMuted = !!g.settings.muteAudio;
+  try { applyMute(); } catch (e) {}
+  if (g.addSettingsChangeListener) {
+    try {
+      g.addSettingsChangeListener(function (settings) {
+        cgMuted = !!(settings && settings.muteAudio);
+        try { applyMute(); } catch (e) {}
+      });
+    } catch (e) {}
+  }
+}
+(function () {
+  var s = cgSdk();
+  if (!s || !s.init) return;
+  try {
+    var p = s.init();
+    if (p && p.then) {
+      p.then(function () { cgApplySettings(); }).catch(function () {});
+    } else {
+      cgApplySettings();
+    }
+  } catch (e) {}
+})();
 var portal = {
-  loading: function () {},
-  loaded: function () {},
-  gameplayStart: function () {},
-  gameplayStop: function () {},
-  pause: function () {},
-  resume: function () {},
-  interstitial: function () {}
+  loading: function () {
+    var g = cgGame();
+    if (g && g.loadingStart && !cgLoadingStarted) { cgLoadingStarted = true; try { g.loadingStart(); } catch (e) {} }
+  },
+  loaded: function () {
+    var g = cgGame();
+    if (g && g.loadingStop) { try { g.loadingStop(); } catch (e) {} }
+  },
+  gameplayStart: function () {
+    var g = cgGame();
+    if (g && g.gameplayStart) { try { g.gameplayStart(); } catch (e) {} }
+  },
+  gameplayStop: function () {
+    var g = cgGame();
+    if (g && g.gameplayStop) { try { g.gameplayStop(); } catch (e) {} }
+  },
+  pause: function () { this.gameplayStop(); },
+  resume: function () { this.gameplayStart(); },
+  interstitial: function () {
+    var s = cgSdk();
+    if (!s || !s.ad || !s.ad.requestAd || portalAdBusy) return;
+    portalAdBusy = true;
+    var done = function () { portalAdBusy = false; try { applyMute(); } catch (e) {} };
+    try {
+      s.ad.requestAd('midgame', {
+        adStarted: function () { try { suspendAudio(); } catch (e) {} },
+        adFinished: function () { done(); },
+        adError: function () { done(); }
+      });
+    } catch (e) { done(); }
+  }
 };
 
 var TAU = Math.PI * 2;
@@ -100,6 +153,9 @@ if (!container || !canvas || !ctx) {
 
 // ---- mutable game state (mirrors the in-app v14 simulation) ----
 var disposed = false;
+var shakeT = 0;
+var shakeMag = 0;
+var flashT = 0;
 var phase = 'ready';
 var phaseUi = 'ready';
 var raf = 0;
@@ -109,12 +165,59 @@ var STEP = 1 / 120;
 
 var viewW = 0;
 var viewH = 0;
+// ---- sprite layer -------------------------------------------------------
+// Set USE_SPRITES to false to fall back to the procedural art in one line.
+// Any image that fails to load simply keeps that element procedural.
+var USE_SPRITES = true;
+var SPRITE_FILES = {
+  planet: 'sprites/planet.webp',
+  ship: 'sprites/rocket.webp',
+  rock: 'sprites/meteor.webp',
+  cell: 'sprites/cell.webp'
+};
+// alpha bounding box of each delivered file, as a fraction of its canvas, so
+// each sprite can be fitted by its content rather than by its padding
+var SPRITE_META = {
+  planet: { x: 0, y: 0, w: 1, h: 1 },
+  ship: { x: 0.073, y: 0.062, w: 0.854, h: 0.875 },
+  rock: { x: 0.083, y: 0.083, w: 0.833, h: 0.833 },
+  cell: { x: 0.104, y: 0.047, w: 0.792, h: 0.906 }
+};
+var sprites = {};
+function loadSprites() {
+  if (!USE_SPRITES) return;
+  Object.keys(SPRITE_FILES).forEach(function (key) {
+    var img = new Image();
+    img.onload = function () { if (img.naturalWidth > 0) sprites[key] = img; };
+    img.onerror = function () { delete sprites[key]; };
+    img.src = SPRITE_FILES[key];
+  });
+}
+function spriteReady(key) { return USE_SPRITES && !!sprites[key]; }
+// draws a sprite centred on (cx, cy) with its content (not its canvas) at the
+// requested size; mode picks which axis the size refers to
+function drawSprite(key, cx, cy, target, mode) {
+  var m = SPRITE_META[key];
+  var img = sprites[key];
+  var frac = mode === 'height' ? m.h : m.w;
+  var span = mode === 'height' ? img.height : img.width;
+  var sc = target / (frac * span);
+  var w = img.width * sc;
+  var h = img.height * sc;
+  ctx.drawImage(img, cx - (m.x + m.w / 2) * w, cy - (m.y + m.h / 2) * h, w, h);
+}
+
 var bgGradient = null;
 var vignetteGradient = null;
 
 var stars = [];
 for (var si = 0; si < 170; si += 1) {
   stars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, r: 0.5 + Math.random() * 1.9, tw: Math.random() * TAU });
+}
+// far layer: smaller, dimmer, slower, so the sky reads as depth rather than a wall
+var farStars = [];
+for (var fsi = 0; fsi < 150; fsi += 1) {
+  farStars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, r: 0.4 + Math.random() * 0.85, tw: Math.random() * TAU });
 }
 
 var probeAngle = -Math.PI / 2;
@@ -196,7 +299,7 @@ function ensureAudio() {
       if (!AudioCtor) return;
       var actx = new AudioCtor();
       var master = actx.createGain();
-      master.gain.value = memorySave.muted ? 0 : 0.45;
+      master.gain.value = (memorySave.muted || cgMuted) ? 0 : 0.45;
       master.connect(actx.destination);
       audio = { ctx: actx, master: master };
     }
@@ -204,7 +307,7 @@ function ensureAudio() {
   } catch (e) { /* audio is optional feedback */ }
 }
 function applyMute() {
-  try { if (audio) audio.master.gain.value = memorySave.muted ? 0 : 0.45; } catch (e) {}
+  try { if (audio) audio.master.gain.value = (memorySave.muted || cgMuted) ? 0 : 0.45; } catch (e) {}
 }
 function suspendAudio() {
   try { if (audio && audio.ctx.state === 'running') audio.ctx.suspend(); } catch (e) {}
@@ -212,12 +315,12 @@ function suspendAudio() {
 function resumeAudio() {
   ensureAudio();
   try {
-    if (audio && !memorySave.muted && audio.ctx.state === 'suspended') audio.ctx.resume();
+    if (audio && !memorySave.muted && !cgMuted && audio.ctx.state === 'suspended') audio.ctx.resume();
     applyMute();
   } catch (e) {}
 }
 function tone(freq, endFreq, dur, type, vol, delay) {
-  if (!audio || memorySave.muted) return;
+  if (!audio || memorySave.muted || cgMuted) return;
   delay = delay || 0;
   try {
     var actx = audio.ctx;
@@ -248,7 +351,7 @@ function sfxGraze() {
 }
 function sfxCrash() {
   tone(160, 42, 0.35, 'sawtooth', 0.22);
-  if (!audio || memorySave.muted) return;
+  if (!audio || memorySave.muted || cgMuted) return;
   try {
     var actx = audio.ctx;
     var len = Math.floor(actx.sampleRate * 0.22);
@@ -266,18 +369,27 @@ function sfxCrash() {
 }
 
 // ---- particles & floaters ----
+var PARTICLE_CAP = 260;
+var freeParticles = [];
 function burst(x, y, color, count, speed, life, size) {
   for (var i = 0; i < count; i += 1) {
     var a = Math.random() * TAU;
     var v = speed * (0.3 + Math.random() * 0.7);
-    particles.push({
-      x: x, y: y,
-      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-      life: life * (0.6 + Math.random() * 0.6), maxLife: life,
-      size: size * (0.6 + Math.random() * 0.8), color: color
-    });
+    var p = freeParticles.pop();
+    if (!p) {
+      if (particles.length >= PARTICLE_CAP) continue;
+      p = {};
+      particles.push(p);
+    }
+    p.x = x;
+    p.y = y;
+    p.vx = Math.cos(a) * v;
+    p.vy = Math.sin(a) * v;
+    p.life = life * (0.6 + Math.random() * 0.6);
+    p.maxLife = life;
+    p.size = size * (0.6 + Math.random() * 0.8);
+    p.color = color;
   }
-  if (particles.length > 260) particles.splice(0, particles.length - 260);
 }
 function addFloater(x, y, text, color) {
   floaters.push({ x: x, y: y, life: 0.9, maxLife: 0.9, text: text, color: color });
@@ -292,7 +404,13 @@ function updateParticles(dt) {
     p.vx *= drag;
     p.vy *= drag;
   });
-  particles = particles.filter(function (p) { return p.life > 0; });
+  var alive = 0;
+  for (var pi = 0; pi < particles.length; pi += 1) {
+    var pp = particles[pi];
+    if (pp.life > 0) { particles[alive] = pp; alive += 1; }
+    else if (freeParticles.length < PARTICLE_CAP) freeParticles.push(pp);
+  }
+  particles.length = alive;
 }
 function updateFloaters(dt) {
   floaters.forEach(function (f) { f.life -= dt; f.y -= 36 * dt; });
@@ -333,12 +451,19 @@ function updateDebris(dt) {
 }
 
 // ---- HUD / overlays (DOM) ----
+var lastPunchScore = 0;
 function pushHud(force) {
   var score = Math.floor(scoreFloat);
   var mult = multiplier();
   var key = score + '|' + mult + '|' + streak + '|' + grazes + '|' + bestScore();
   if (force || key !== lastHudKey) {
     lastHudKey = key;
+    if (score > lastPunchScore) {
+      hudScoreEl.classList.remove('punch');
+      void hudScoreEl.offsetWidth;
+      hudScoreEl.classList.add('punch');
+    }
+    lastPunchScore = score;
     hudScoreEl.textContent = formatCount(score);
     var bestShown = Math.max(bestScore(), score);
     var html = 'BEST ' + formatCount(bestShown);
@@ -359,13 +484,14 @@ function setPhaseUi(next) {
   } else {
     readyBestEl.style.display = 'none';
   }
+  hudScoreEl.parentNode.style.display = next === 'ready' ? 'none' : '';
   muteBtn.textContent = memorySave.muted ? 'UNMUTE' : 'MUTE';
   muteBtn.setAttribute('aria-label', memorySave.muted ? 'Unmute sound' : 'Mute sound');
-  var showPause = (next === 'playing' || next === 'paused');
+  var showPause = false;
   pauseBtn.style.display = showPause ? '' : 'none';
   pauseBtn.textContent = next === 'paused' ? 'RESUME' : 'PAUSE';
   pauseBtn.setAttribute('aria-label', next === 'paused' ? 'Resume game' : 'Pause game');
-  restartBtn.style.display = next !== 'ready' ? '' : 'none';
+  restartBtn.style.display = 'none';
   if (next === 'paused') {
     pausedScoreEl.textContent = 'SCORE ' + formatCount(Math.floor(scoreFloat));
     pausedBestEl.textContent = 'BEST ' + formatCount(Math.max(bestScore(), Math.floor(scoreFloat)));
@@ -464,6 +590,7 @@ function startGame() {
   pushHud(true);
 }
 function restartRun() {
+  if (portalAdBusy) return;
   resetWorld('playing');
   ensureAudio();
   resumeAudio();
@@ -494,6 +621,9 @@ function endGame() {
   spawnDebris(p.x, p.y);
   addFloater(p.x, p.y - 18, 'CRASHED', '#ffb35c');
   sfxCrash();
+  shakeT = 0.42;
+  shakeMag = Math.max(10, unit() * 0.018);
+  flashT = 0.5;
   var isNewBest = finalScore > bestScore() && finalScore > 0;
   finalStats = {
     score: finalScore,
@@ -691,6 +821,9 @@ function render() {
   var c = centre();
   var now = visualTime * 1000;
   var attractSpin = phase === 'ready' ? readySpin : 0;
+  var shakeAmp = shakeT > 0 ? shakeMag * (shakeT / 0.42) : 0;
+  ctx.save();
+  if (shakeAmp > 0) ctx.translate((Math.random() - 0.5) * shakeAmp * 2, (Math.random() - 0.5) * shakeAmp * 2);
 
   if (!bgGradient) {
     bgGradient = ctx.createLinearGradient(0, 0, viewW, viewH);
@@ -751,7 +884,7 @@ function render() {
     ctx.fill();
     ctx.restore();
   }
-  distantPlanet(viewW * 0.10, viewH * 0.15, u * 0.045, true);
+  distantPlanet(viewW * (0.10 + 0.035 * Math.sin(visualTime * 0.042)), viewH * (0.15 + 0.025 * Math.cos(visualTime * 0.033)), u * 0.045, true);
   if (phase !== 'paused') {
     var shootCycle = Math.floor(now / 9000);
     var shootT = (now % 9000) / 9000;
@@ -781,6 +914,19 @@ function render() {
   ctx.restore();
 
   var starColors = ['#ffffff', '#bfdbfe', '#fbcfe8', '#a5f3fc'];
+  ctx.save();
+  for (var fj = 0; fj < farStars.length; fj += 1) {
+    var fs = farStars[fj];
+    var fx = (fs.x * 0.5 + 0.5) * viewW + Math.sin(visualTime * 0.011 + fs.tw) * 7;
+    var fy = (fs.y * 0.5 + 0.5) * viewH + Math.cos(visualTime * 0.008 + fs.tw) * 5;
+    if (fx < -4 || fx > viewW + 4 || fy < -4 || fy > viewH + 4) continue;
+    ctx.globalAlpha = 0.20 + 0.22 * (0.5 + 0.5 * Math.sin(now / 1500 + fs.tw));
+    ctx.fillStyle = '#dbeafe';
+    ctx.beginPath();
+    ctx.arc(fx, fy, fs.r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
   ctx.save();
   for (var sti = 0; sti < stars.length; sti += 1) {
     var star = stars[sti];
@@ -884,6 +1030,19 @@ function render() {
   }
   if (!moonFront) drawMoon();
 
+  if (spriteReady('planet')) {
+    // full-bleed disc: the image is its own bounding box, so it maps straight
+    // onto the planet radius with no padding to account for
+    var pHalo = ctx.createRadialGradient(c.x, c.y, coreR * 0.88, c.x, c.y, coreR * 1.45);
+    pHalo.addColorStop(0, 'rgba(244, 114, 182, 0.20)');
+    pHalo.addColorStop(0.55, 'rgba(167, 139, 250, 0.10)');
+    pHalo.addColorStop(1, 'rgba(167, 139, 250, 0)');
+    ctx.fillStyle = pHalo;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, coreR * 1.45, 0, TAU);
+    ctx.fill();
+    drawSprite('planet', c.x, c.y, coreR * 2, 'width');
+  } else {
   var planetGrad = ctx.createRadialGradient(c.x - coreR * 0.38, c.y - coreR * 0.38, coreR * 0.06, c.x, c.y, coreR * 1.08);
   planetGrad.addColorStop(0, '#ffe3f0');
   planetGrad.addColorStop(0.22, '#f9a8c9');
@@ -1011,6 +1170,8 @@ function render() {
   ctx.stroke();
   ctx.lineCap = 'butt';
   ctx.restore();
+  }
+
   if (moonFront) drawMoon();
 
   // fusion fuel orbs (round = collect): bright blue-white plasma pellet,
@@ -1021,8 +1182,21 @@ function render() {
     var orb = orbs[obi];
     if (orb.taken) continue;
     var p = ringPos(orb.angle + attractSpin, orb.ring);
-    var pulse = phase === 'paused' ? 1 : 1 + 0.07 * Math.sin(now / 650);
+    var pulse = phase === 'paused' ? 1 : 1 + 0.07 * Math.sin(now / 650 + orb.seed * 3.1);
     var spin = orb.seed + (phase === 'paused' ? 0 : now / 700);
+    if (spriteReady('cell')) {
+      var cellH = orbR * 3.1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, orbR * 1.9 * pulse, 0, TAU);
+      ctx.fillStyle = 'rgba(94, 234, 212, 0.14)';
+      ctx.fill();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(spin);
+      drawSprite('cell', 0, 0, cellH, 'height');
+      ctx.restore();
+      continue;
+    }
     ctx.save();
     ctx.beginPath();
     ctx.arc(p.x, p.y, orbR * 1.9 * pulse, 0, TAU);
@@ -1098,6 +1272,19 @@ function render() {
     }
     var tumbleDir = randFor(seedBase, 21) < 0.5 ? -1 : 1;
     var tumble = randFor(seedBase, 22) * TAU + (now / 1500) * tumbleDir;
+    if (spriteReady('rock')) {
+      var rockD = sizePx * 1.6;
+      ctx.save();
+      ctx.translate(rp.x, rp.y);
+      ctx.rotate(tumble);
+      if (shard.close) {
+        ctx.shadowColor = 'rgba(255, 120, 50, 0.85)';
+        ctx.shadowBlur = 16;
+      }
+      drawSprite('rock', 0, 0, rockD, 'width');
+      ctx.restore();
+      continue;
+    }
     var verts = [];
     for (var vk = 0; vk < 7; vk += 1) {
       var va = (vk * TAU) / 7 + (randFor(seedBase, vk + 1) - 0.5) * 0.22;
@@ -1274,6 +1461,32 @@ function render() {
     var rx = Math.cos(dispA);
     var ry = Math.sin(dispA);
     function at(along, side) { return { x: sp2.x + tx * along + rx * side, y: sp2.y + ty * along + ry * side }; }
+    if (spriteReady('ship')) {
+      // the art points up, so the sprite needs a quarter turn on top of the
+      // tangent: rotate(dispA + PI) sends the image's up axis along travel
+      var sFlicker = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
+      var sTail = at(-pr * 1.05, 0);
+      var sTip = at(-pr * (1.05 + 0.75 * sFlicker), 0);
+      var sL = at(-pr * 1.05, pr * 0.34);
+      var sR = at(-pr * 1.05, -pr * 0.34);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(sTip.x, sTip.y);
+      ctx.lineTo(sL.x, sL.y);
+      ctx.lineTo(sR.x, sR.y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.9)';
+      ctx.shadowColor = 'rgba(251, 146, 60, 0.8)';
+      ctx.shadowBlur = 10;
+      ctx.fill();
+      ctx.restore();
+      var shipH = pr * 2.73;
+      ctx.save();
+      ctx.translate(sp2.x, sp2.y);
+      ctx.rotate(dispA + Math.PI);
+      drawSprite('ship', 0, -pr * 0.185, shipH, 'height');
+      ctx.restore();
+    } else {
     var flicker = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
     ctx.save();
     var flameTail = at(-pr * 1.05, 0);
@@ -1452,6 +1665,7 @@ function render() {
     ctx.fill();
     ctx.restore();
     ctx.restore();
+    }
   }
 
   var fontSize = Math.max(13, u * 0.045);
@@ -1473,6 +1687,15 @@ function render() {
   }
   ctx.fillStyle = vignetteGradient;
   ctx.fillRect(0, 0, viewW, viewH);
+  ctx.restore();
+  if (flashT > 0) {
+    var fa = Math.min(1, flashT / 0.5) * 0.5;
+    var fg = ctx.createRadialGradient(c.x, c.y, Math.min(viewW, viewH) * 0.22, c.x, c.y, Math.max(viewW, viewH) * 0.72);
+    fg.addColorStop(0, 'rgba(255, 70, 70, 0)');
+    fg.addColorStop(1, 'rgba(255, 40, 40, ' + fa + ')');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
 }
 
 // ---- sizing: measured container is the single coordinate authority ----
@@ -1509,7 +1732,7 @@ function primaryAction() {
 }
 function onPointerDown(event) {
   var target = event.target;
-  if (target && target.closest && target.closest('[data-wabi-action]')) return;
+  if (target && target.closest && target.closest('[data-action]')) return;
   event.preventDefault();
   primaryAction();
 }
@@ -1588,6 +1811,8 @@ function frame(now) {
   }
 
   var visDt = Math.min(frameDt, 0.05);
+  if (shakeT > 0) shakeT = Math.max(0, shakeT - visDt);
+  if (flashT > 0) flashT = Math.max(0, flashT - visDt);
   if (phase !== 'paused') {
     visualTime += visDt;
     if (phase === 'ready') readySpin += 1.35 * visDt;
@@ -1597,6 +1822,7 @@ function frame(now) {
   render();
   raf = requestAnimationFrame(frame);
 }
+loadSprites();
 raf = requestAnimationFrame(frame);
 
 // Test/debug handle (harmless in normal play): lets automated checks tap,
