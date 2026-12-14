@@ -1,75 +1,20 @@
 /*
- * Ringfall — CrazyGames build (Full Implementation target).
- * SDK v3 loaded in index.html head. All SDK calls are guarded so the
- * game still runs off-portal (local preview) where init may not answer.
- * muteAudio from SDK settings takes priority over the in-game mute.
+ * Ringfall.
+ * SDK-free build: no portal SDK is loaded and nothing here references one.
+ * Sound and mute are the game's own, saved in localStorage.
  */
 'use strict';
 
-var PORTAL = 'crazygames';
-var cgMuted = false;
-var cgLoadingStarted = false;
-var portalAdBusy = false;
-function cgSdk() { try { return window.CrazyGames && window.CrazyGames.SDK ? window.CrazyGames.SDK : null; } catch (e) { return null; } }
-function cgGame() { var s = cgSdk(); return s && s.game ? s.game : null; }
-function cgApplySettings() {
-  var g = cgGame();
-  if (!g || !g.settings) return;
-  cgMuted = !!g.settings.muteAudio;
-  try { applyMute(); } catch (e) {}
-  if (g.addSettingsChangeListener) {
-    try {
-      g.addSettingsChangeListener(function (settings) {
-        cgMuted = !!(settings && settings.muteAudio);
-        try { applyMute(); } catch (e) {}
-      });
-    } catch (e) {}
-  }
-}
-(function () {
-  var s = cgSdk();
-  if (!s || !s.init) return;
-  try {
-    var p = s.init();
-    if (p && p.then) {
-      p.then(function () { cgApplySettings(); }).catch(function () {});
-    } else {
-      cgApplySettings();
-    }
-  } catch (e) {}
-})();
+// No portal SDK in this build. These hooks stay as no-ops so the game loop
+// reads the same way it always did.
 var portal = {
-  loading: function () {
-    var g = cgGame();
-    if (g && g.loadingStart && !cgLoadingStarted) { cgLoadingStarted = true; try { g.loadingStart(); } catch (e) {} }
-  },
-  loaded: function () {
-    var g = cgGame();
-    if (g && g.loadingStop) { try { g.loadingStop(); } catch (e) {} }
-  },
-  gameplayStart: function () {
-    var g = cgGame();
-    if (g && g.gameplayStart) { try { g.gameplayStart(); } catch (e) {} }
-  },
-  gameplayStop: function () {
-    var g = cgGame();
-    if (g && g.gameplayStop) { try { g.gameplayStop(); } catch (e) {} }
-  },
-  pause: function () { this.gameplayStop(); },
-  resume: function () { this.gameplayStart(); },
-  interstitial: function () {
-    var s = cgSdk();
-    if (!s || !s.ad || !s.ad.requestAd || portalAdBusy) return;
-    portalAdBusy = true;
-    var done = function () { portalAdBusy = false; try { applyMute(); } catch (e) {} };
-    try {
-      s.ad.requestAd('midgame', {
-        adStarted: function () { try { suspendAudio(); } catch (e) {} },
-        adFinished: function () { done(); },
-        adError: function () { done(); }
-      });
-    } catch (e) { done(); }
-  }
+  loading: function () {},
+  loaded: function () {},
+  gameplayStart: function () {},
+  gameplayStop: function () {},
+  pause: function () {},
+  resume: function () {},
+  interstitial: function () {}
 };
 
 var TAU = Math.PI * 2;
@@ -299,7 +244,7 @@ function ensureAudio() {
       if (!AudioCtor) return;
       var actx = new AudioCtor();
       var master = actx.createGain();
-      master.gain.value = (memorySave.muted || cgMuted) ? 0 : 0.45;
+      master.gain.value = memorySave.muted ? 0 : 0.45;
       master.connect(actx.destination);
       audio = { ctx: actx, master: master };
     }
@@ -307,7 +252,7 @@ function ensureAudio() {
   } catch (e) { /* audio is optional feedback */ }
 }
 function applyMute() {
-  try { if (audio) audio.master.gain.value = (memorySave.muted || cgMuted) ? 0 : 0.45; } catch (e) {}
+  try { if (audio) audio.master.gain.value = memorySave.muted ? 0 : 0.45; } catch (e) {}
 }
 function suspendAudio() {
   try { if (audio && audio.ctx.state === 'running') audio.ctx.suspend(); } catch (e) {}
@@ -315,12 +260,12 @@ function suspendAudio() {
 function resumeAudio() {
   ensureAudio();
   try {
-    if (audio && !memorySave.muted && !cgMuted && audio.ctx.state === 'suspended') audio.ctx.resume();
+    if (audio && !memorySave.muted && audio.ctx.state === 'suspended') audio.ctx.resume();
     applyMute();
   } catch (e) {}
 }
 function tone(freq, endFreq, dur, type, vol, delay) {
-  if (!audio || memorySave.muted || cgMuted) return;
+  if (!audio || memorySave.muted) return;
   delay = delay || 0;
   try {
     var actx = audio.ctx;
@@ -351,7 +296,7 @@ function sfxGraze() {
 }
 function sfxCrash() {
   tone(160, 42, 0.35, 'sawtooth', 0.22);
-  if (!audio || memorySave.muted || cgMuted) return;
+  if (!audio || memorySave.muted) return;
   try {
     var actx = audio.ctx;
     var len = Math.floor(actx.sampleRate * 0.22);
@@ -392,7 +337,14 @@ function burst(x, y, color, count, speed, life, size) {
   }
 }
 function addFloater(x, y, text, color) {
-  floaters.push({ x: x, y: y, life: 0.9, maxLife: 0.9, text: text, color: color });
+  // Stagger: two labels landing at once (a graze and a crash) stack upward
+  // instead of printing on top of each other.
+  var fy = y;
+  for (var si = 0; si < floaters.length; si += 1) {
+    var sf = floaters[si];
+    if (Math.abs(sf.x - x) < 110 && Math.abs(sf.y - fy) < 30) fy = sf.y - 30;
+  }
+  floaters.push({ x: x, y: fy, life: 0.9, maxLife: 0.9, text: text, color: color });
   if (floaters.length > 14) floaters.shift();
 }
 function updateParticles(dt) {
@@ -590,7 +542,6 @@ function startGame() {
   pushHud(true);
 }
 function restartRun() {
-  if (portalAdBusy) return;
   resetWorld('playing');
   ensureAudio();
   resumeAudio();
@@ -619,11 +570,11 @@ function endGame() {
   burst(p.x, p.y, '#ffb35c', 26, 190, 0.7, 4);
   burst(p.x, p.y, '#ffffff', 12, 120, 0.5, 3);
   spawnDebris(p.x, p.y);
-  addFloater(p.x, p.y - 18, 'CRASHED', '#ffb35c');
+  addFloater(p.x, p.y - Math.max(58, unit() * 0.075), 'CRASHED', '#ffb35c');
   sfxCrash();
   shakeT = 0.42;
   shakeMag = Math.max(10, unit() * 0.018);
-  flashT = 0.5;
+  flashT = 0.38;
   var isNewBest = finalScore > bestScore() && finalScore > 0;
   finalStats = {
     score: finalScore,
@@ -716,7 +667,7 @@ function update(dt) {
       streakTimer = 3.5;
       var pts = 25 * multiplier();
       scoreFloat += pts;
-      addFloater(op.x, op.y - 14, '+' + pts, '#7df0d4');
+      addFloater(op.x, op.y - Math.max(26, unit() * 0.03), '+' + pts, '#7df0d4');
       burst(op.x, op.y, '#7df0d4', 12, 120, 0.45, 3.5);
       sfxOrb(streak);
     }
@@ -741,7 +692,7 @@ function update(dt) {
       streakTimer = 3.5;
       var gpts = 50 * multiplier();
       scoreFloat += gpts;
-      addFloater(sp.x, sp.y - 16, 'GRAZE +' + gpts, '#ffd166');
+      addFloater(sp.x, sp.y - Math.max(30, unit() * 0.034), 'GRAZE +' + gpts, '#ffd166');
       burst(sp.x, sp.y, '#ffd166', 8, 100, 0.4, 3);
       sfxGraze();
     }
@@ -1273,9 +1224,33 @@ function render() {
     var tumbleDir = randFor(seedBase, 21) < 0.5 ? -1 : 1;
     var tumble = randFor(seedBase, 22) * TAU + (now / 1500) * tumbleDir;
     if (spriteReady('rock')) {
-      var rockD = sizePx * 1.6;
+      var rockD = sizePx * 1.72;
       ctx.save();
       ctx.translate(rp.x, rp.y);
+      // Hazard silhouette: a ring of jagged spikes behind the art, so danger
+      // reads by shape and not only by colour. It counter-rotates against the
+      // tumble, so the outline is still moving in any single frame.
+      var spikeOuter = rockD * 0.74;
+      var spikeInner = rockD * 0.45;
+      var spikeCount = 9;
+      ctx.save();
+      ctx.rotate(-tumble * 0.55);
+      ctx.beginPath();
+      for (var spk = 0; spk < spikeCount * 2; spk += 1) {
+        var spkA = (spk * Math.PI) / spikeCount;
+        var spkR = (spk % 2 === 0) ? spikeOuter : spikeInner;
+        var spkX = Math.cos(spkA) * spkR;
+        var spkY = Math.sin(spkA) * spkR;
+        if (spk === 0) ctx.moveTo(spkX, spkY); else ctx.lineTo(spkX, spkY);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 96, 48, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 152, 92, 0.92)';
+      ctx.lineWidth = Math.max(1.4, u * 0.0045);
+      ctx.lineJoin = 'miter';
+      ctx.stroke();
+      ctx.restore();
       ctx.rotate(tumble);
       if (shard.close) {
         ctx.shadowColor = 'rgba(255, 120, 50, 0.85)';
@@ -1670,11 +1645,20 @@ function render() {
 
   var fontSize = Math.max(13, u * 0.045);
   ctx.save();
-  ctx.font = '700 ' + fontSize + 'px "IBM Plex Mono", monospace';
+  ctx.font = '800 ' + fontSize + 'px "IBM Plex Mono", monospace';
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
   for (var fi = 0; fi < floaters.length; fi += 1) {
     var fl = floaters[fi];
-    ctx.globalAlpha = clamp(fl.life / fl.maxLife, 0, 1);
+    // Hold full strength until the last third so the outline never reads as
+    // mud over busy art, then fade.
+    ctx.globalAlpha = clamp(fl.life / (fl.maxLife * 0.66), 0, 1);
+    // Dark outline first: the text has to read over rocks, cells and the ring.
+    ctx.lineWidth = Math.max(3, fontSize * 0.34);
+    ctx.strokeStyle = 'rgba(3, 8, 16, 0.92)';
+    ctx.strokeText(fl.text, fl.x, fl.y);
     ctx.fillStyle = fl.color;
     ctx.fillText(fl.text, fl.x, fl.y);
   }
@@ -1689,10 +1673,16 @@ function render() {
   ctx.fillRect(0, 0, viewW, viewH);
   ctx.restore();
   if (flashT > 0) {
-    var fa = Math.min(1, flashT / 0.5) * 0.5;
-    var fg = ctx.createRadialGradient(c.x, c.y, Math.min(viewW, viewH) * 0.22, c.x, c.y, Math.max(viewW, viewH) * 0.72);
-    fg.addColorStop(0, 'rgba(255, 70, 70, 0)');
-    fg.addColorStop(1, 'rgba(255, 40, 40, ' + fa + ')');
+    // Edge-only vignette: the middle of the frame stays clear so the player can
+    // still read what hit them. Quadratic fade, gone in under 0.4s.
+    var ft = Math.min(1, flashT / 0.38);
+    var fa = ft * ft * 0.95;
+    var edgeInner = Math.min(viewW, viewH) * 0.46;
+    var edgeOuter = Math.hypot(viewW, viewH) * 0.5;
+    var fg = ctx.createRadialGradient(c.x, c.y, edgeInner, c.x, c.y, edgeOuter);
+    fg.addColorStop(0, 'rgba(255, 60, 60, 0)');
+    fg.addColorStop(0.55, 'rgba(255, 45, 45, ' + (fa * 0.35).toFixed(3) + ')');
+    fg.addColorStop(1, 'rgba(255, 30, 30, ' + fa.toFixed(3) + ')');
     ctx.fillStyle = fg;
     ctx.fillRect(0, 0, viewW, viewH);
   }

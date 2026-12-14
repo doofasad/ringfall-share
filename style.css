@@ -1,3 +1,13 @@
+/* Wordmark face: Archivo Black, bundled locally so the title, score and the
+   game over card all speak in the same voice as the logo. No external request. */
+@font-face {
+  font-family: 'Archivo Black';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('fonts/archivo-black-latin.woff2') format('woff2');
+}
+
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; background: #05070f; overscroll-behavior: none; }
@@ -81,7 +91,7 @@ body { -webkit-tap-highlight-color: transparent; }
 }
 .panel-title { font-size: 34px; font-weight: 700; letter-spacing: 0.06em; color: #ffffff; line-height: 1.1; }
 .panel-title.druk {
-  font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif; font-weight: 900;
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif; font-weight: 900;
   font-size: 44px; letter-spacing: 0.04em;
 }
 .ready-prompt { margin-top: 10px; font-size: 20px; font-weight: 700; letter-spacing: 0.1em; color: #7df0d4; animation: rf-pulse 1.6s ease-in-out infinite; }
@@ -171,3 +181,91 @@ body { -webkit-tap-highlight-color: transparent; }
 .panel-actions { display: none; }
 .tap-visual { display: none; }
 .retry-hint { margin-top: 18px; }
+
+/* ---- fixes pass: wordmark voice, score unit, tap line contrast ---- */
+
+/* 1. Game over card in the wordmark's voice: thick dark outline, cyan fill,
+      chunky block lettering, no soft system-font menu. */
+.panel.solid {
+  background: linear-gradient(165deg, rgba(12, 26, 52, 0.95), rgba(5, 10, 22, 0.97));
+  border: 3px solid #06121f;
+  border-radius: 14px;
+  padding: 28px 26px 24px;
+  box-shadow:
+    0 0 0 3px rgba(163, 236, 252, 0.42),
+    0 22px 60px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+.panel-title,
+#lostScore,
+#lostBest {
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 400;
+  text-transform: uppercase;
+  color: #a3ecfc;
+  -webkit-text-stroke: 3px #06121f;
+  paint-order: stroke fill;
+  letter-spacing: 0.03em;
+  text-shadow: 0 5px 0 rgba(6, 18, 31, 0.95), 0 0 28px rgba(80, 200, 255, 0.30);
+}
+.panel-title { font-size: 44px; line-height: 1.04; }
+#lostScore { font-size: 27px; margin-top: 16px; }
+#lostBest {
+  font-size: 18px; color: #ffd166;
+  -webkit-text-stroke: 2.5px #2b1a04;
+  text-shadow: 0 4px 0 rgba(43, 26, 4, 0.95), 0 0 22px rgba(255, 209, 102, 0.25);
+}
+.retry-hint {
+  margin-top: 18px;
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 12px; font-weight: 400; letter-spacing: 0.2em;
+  color: rgba(163, 236, 252, 0.92);
+  text-shadow: 0 2px 0 #06121f;
+}
+
+/* 2. Score label and number read as one unit. */
+.hud-score { display: flex; align-items: baseline; gap: 10px; }
+.hud-label {
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 15px; font-weight: 400; letter-spacing: 0.14em;
+  color: #a3ecfc;
+  -webkit-text-stroke: 2px #06121f;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #06121f;
+}
+
+/* 3. The first instruction sits on its own plate, clear of the planet. */
+.ready-prompt {
+  margin-top: 2px;
+  padding: 11px 20px 10px;
+  border-radius: 999px;
+  background: rgba(4, 8, 18, 0.80);
+  border: 1px solid rgba(163, 236, 252, 0.40);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(3px);
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px; font-weight: 400; letter-spacing: 0.24em;
+  color: #a3ecfc;
+  text-shadow: 0 0 18px rgba(80, 200, 255, 0.55);
+}
+.ready-best {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(4, 8, 18, 0.66);
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-size: 12px; font-weight: 400; letter-spacing: 0.16em;
+  color: rgba(222, 242, 255, 0.94);
+  text-shadow: 0 2px 0 #06121f;
+}
+@media (max-height: 520px) {
+  .panel-title { font-size: 34px; }
+  #lostScore { font-size: 22px; margin-top: 10px; }
+  .ready-prompt { font-size: 12px; padding: 9px 16px 8px; }
+}
+
+/* The score number joins the same voice. */
+.hud-value {
+  font-family: "Archivo Black", "Arial Black", "Helvetica Neue", Arial, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}

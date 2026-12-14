@@ -1,7 +1,9 @@
 RINGFALL - CrazyGames build (Basic Launch, no portal SDK)
 
-FILES AT ZIP ROOT
-index.html, style.css, game.js, README.txt. Open index.html to play.
+FILES
+index.html, style.css, game.js, README.txt at the root, plus sprites/ (five
+WebP images) and fonts/ (the wordmark typeface). Open index.html to play; the whole
+folder is the build, so keep the subfolders next to it.
 
 CONTROLS
 - Tap / click anywhere to launch, then tap each time to flip between the
@@ -10,14 +12,27 @@ CONTROLS
   P or Esc = pause, R = restart, M = mute.
 - Dodge the tumbling asteroid rocks. Grab fusion fuel orbs to charge your
   streak (up to x5). Skim past a rock closely for a graze bonus.
-  One hit ends the run. Tap anywhere (after a short lockout) or RETRY.
+  One hit ends the run. Tap anywhere (after a short lockout) to retry.
 
 NOTES
 - This build loads no portal SDK and makes no network requests. Ads are
-  not integrated. All art is drawn in code on canvas; sound is synthesised
-  in-browser after the first tap. No image, sprite, music or font files.
+  not integrated. Sound is synthesised in-browser after the first tap.
+- Art: five WebP sprites in sprites/ (planet, rocket, meteor, cell, logo),
+  loaded once at start. Every sprite draw is guarded: if a file is missing
+  the game still boots and plays, drawing that element procedurally on
+  canvas instead. Setting USE_SPRITES = false at the top of game.js reverts
+  the whole build to procedural art.
+- Type: Archivo Black, bundled in fonts/ for the wordmark, score and the
+  Run over card. Nothing is fetched from a network.
 - Best score, last score, best streak, runs and mute setting are saved in
   the browser's localStorage on this device only.
 - Difficulty ramps on score (max at 3,500). First threat after ~2.5s
   grace, gate floor 0.8s at spawn speed, 380ms death reveal before the
   Run over card.
+
+Fonts
+-----
+fonts/archivo-black-latin.woff2 is Archivo Black (Copyright 2017 The Archivo
+Black Project Authors, https://github.com/Omnibus-Type/ArchivoBlack), licensed
+under the SIL Open Font License 1.1. The full licence text ships alongside it
+as fonts/OFL.txt. It is bundled locally; the game makes no external requests.
