@@ -843,20 +843,32 @@ function render() {
       var p = shootT / 0.11;
       var sx = viewW * (0.14 + ((shootCycle * 37) % 55) / 100) + p * viewW * 0.34;
       var sy = viewH * (0.08 + ((shootCycle * 53) % 38) / 100) + p * viewH * 0.16;
-      var tx = sx - u * 0.30;
-      var ty = sy - u * 0.14;
+      // tail is a third of its old length, keeping the same slope, and the
+      // weight of the mark now scales with the viewport instead of a fixed 2px
+      var tx = sx - u * 0.10;
+      var ty = sy - u * 0.0467;
+      var headR = Math.max(2.2, u * 0.0042);
+      var glowR = headR * 3.2;
+      var hg = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR);
+      hg.addColorStop(0, 'rgba(255,255,255,0.50)');
+      hg.addColorStop(0.45, 'rgba(226,240,255,0.18)');
+      hg.addColorStop(1, 'rgba(190,220,255,0)');
+      ctx.beginPath();
+      ctx.arc(sx, sy, glowR, 0, TAU);
+      ctx.fillStyle = hg;
+      ctx.fill();
       var sg = ctx.createLinearGradient(sx, sy, tx, ty);
       sg.addColorStop(0, 'rgba(255,255,255,0.9)');
       sg.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.strokeStyle = sg;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = Math.max(1.5, u * 0.0033);
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(sx, sy);
       ctx.lineTo(tx, ty);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(sx, sy, 2, 0, TAU);
+      ctx.arc(sx, sy, headR, 0, TAU);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
       ctx.lineCap = 'butt';
