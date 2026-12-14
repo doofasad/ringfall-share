@@ -948,48 +948,95 @@ function render() {
     (moonDy / moonDirLen) * (-0.68 / sunLen) +
     ((moonOrbY * 0.9) / moonDirLen) * (0.48 / sunLen);
   var moonPhaseLit = clamp(-moonSunDot, -1, 1);
+  var moonLightAngle = Math.atan2(-0.68, -0.55);
+  // shallow craters, placed off-centre so the slow spin reads as movement
+  var moonCraters = [
+    { a: 0.35, d: 0.44, s: 0.28 },
+    { a: 2.45, d: 0.58, s: 0.20 },
+    { a: 4.50, d: 0.36, s: 0.15 }
+  ];
+  function moonStops(list) {
+    // canvas wants stops ascending; sorting keeps every orbital phase safe
+    list.sort(function (x, y) { return x[0] - y[0]; });
+    return list;
+  }
   function drawMoon() {
+    var mr = moonR;
     ctx.save();
     ctx.translate(moonX, moonY);
-    ctx.rotate(Math.atan2(-0.68, -0.55));
+    // local +x points at the sun (upper-left), the light everything else uses
+    ctx.rotate(moonLightAngle);
     ctx.beginPath();
-    ctx.arc(0, 0, moonR, 0, TAU);
-    ctx.fillStyle = '#3d4356';
+    ctx.arc(0, 0, mr, 0, TAU);
+    ctx.fillStyle = '#343a4b';
     ctx.fill();
     ctx.save();
     ctx.beginPath();
-    ctx.arc(0, 0, moonR, 0, TAU);
+    ctx.arc(0, 0, mr, 0, TAU);
     ctx.clip();
-    ctx.save();
+    // lit side: a radial falloff centred on the sunward limb bows the shadow
+    // like a real crescent and keeps the terminator soft instead of a hard edge
+    var litGX = mr * 1.00;
+    var litGR = mr * 2.05;
+    var litSoft = Math.max(1.0, mr * 0.20);
+    var litTerm = (litGX + moonPhaseLit * mr) / litGR;
+    var litA = clamp(litTerm - litSoft / litGR, 0, 1);
+    var litB = clamp(litTerm + litSoft / litGR, 0, 1);
+    var litMid = clamp(litA * 0.72, 0, 1);
+    var litGrad = ctx.createRadialGradient(litGX, 0, 0, litGX, 0, litGR);
+    var litStops = moonStops([
+      [0, 'rgba(220, 227, 240, 1)'],
+      [litMid, 'rgba(205, 214, 230, 1)'],
+      [litA, 'rgba(172, 183, 202, 1)'],
+      [litB, 'rgba(120, 130, 152, 0)'],
+      [1, 'rgba(120, 130, 152, 0)']
+    ]);
+    for (var ls = 0; ls < litStops.length; ls += 1) litGrad.addColorStop(litStops[ls][0], litStops[ls][1]);
     ctx.beginPath();
-    ctx.arc(0, 0, moonR, 0, TAU);
-    ctx.clip();
-    ctx.rotate((now / 1000) * 0.055);
-    ctx.fillStyle = 'rgba(60, 66, 84, 0.35)';
-    for (var mb = 0; mb < 3; mb += 1) {
-      var mbA = mb * 2.1;
+    ctx.arc(0, 0, mr, 0, TAU);
+    ctx.fillStyle = litGrad;
+    ctx.fill();
+    // surface detail, spun with the moon
+    var moonSpin = (now / 1000) * 0.055;
+    var moonWall = Math.max(0.7, mr * 0.10);
+    for (var mc = 0; mc < moonCraters.length; mc += 1) {
+      var mcfg = moonCraters[mc];
+      var mca = mcfg.a + moonSpin;
+      var mcx = Math.cos(mca) * mr * mcfg.d;
+      var mcy = Math.sin(mca) * mr * mcfg.d;
+      var mcr = mr * mcfg.s;
       ctx.beginPath();
-      ctx.ellipse(Math.cos(mbA) * moonR * 0.42, Math.sin(mbA) * moonR * 0.42, moonR * 0.30, moonR * 0.22, mbA, 0, TAU);
+      ctx.arc(mcx, mcy, mcr, 0, TAU);
+      ctx.fillStyle = 'rgba(46, 52, 70, 0.22)';
       ctx.fill();
+      // sunward inner wall catches the light
+      ctx.beginPath();
+      ctx.arc(mcx, mcy, mcr * 0.9, -Math.PI * 0.46, Math.PI * 0.46);
+      ctx.strokeStyle = 'rgba(232, 239, 251, 0.11)';
+      ctx.lineWidth = moonWall;
+      ctx.stroke();
     }
-    ctx.restore();
-    var moonLitGrad = ctx.createLinearGradient(-moonR, 0, moonR, 0);
-    moonLitGrad.addColorStop(0, '#8b94a7');
-    moonLitGrad.addColorStop(0.55, '#aeb7c6');
-    moonLitGrad.addColorStop(1, '#d8dee9');
+    // one broad mottle so a large screen does not read as a flat disc
+    var motA = 1.9 + moonSpin * 0.7;
     ctx.beginPath();
-    ctx.moveTo(0, -moonR);
-    ctx.arc(0, 0, moonR, -Math.PI / 2, Math.PI / 2, false);
-    ctx.quadraticCurveTo(-2 * moonPhaseLit * moonR, 0, 0, -moonR);
-    ctx.closePath();
-    ctx.fillStyle = moonLitGrad;
+    ctx.ellipse(Math.cos(motA) * mr * 0.30, Math.sin(motA) * mr * 0.30, mr * 0.42, mr * 0.30, motA, 0, TAU);
+    ctx.fillStyle = 'rgba(58, 64, 82, 0.12)';
     ctx.fill();
-    ctx.restore();
+    // faint rim light on the sunward limb
+    var rimGrad = ctx.createLinearGradient(-mr, 0, mr, 0);
+    var rimStops = moonStops([
+      [0, 'rgba(188, 202, 232, 0.10)'],
+      [0.5, 'rgba(206, 220, 245, 0.10)'],
+      [0.86, 'rgba(226, 238, 255, 0.26)'],
+      [1, 'rgba(238, 247, 255, 0.40)']
+    ]);
+    for (var rs = 0; rs < rimStops.length; rs += 1) rimGrad.addColorStop(rimStops[rs][0], rimStops[rs][1]);
     ctx.beginPath();
-    ctx.arc(0, 0, moonR, 0, TAU);
-    ctx.strokeStyle = 'rgba(190, 200, 215, 0.28)';
-    ctx.lineWidth = 1;
+    ctx.arc(0, 0, Math.max(0.5, mr - moonWall * 0.45), 0, TAU);
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = moonWall;
     ctx.stroke();
+    ctx.restore();
     ctx.restore();
   }
   if (!moonFront) drawMoon();
