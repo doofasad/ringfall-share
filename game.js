@@ -1814,19 +1814,3 @@ function frame(now) {
 }
 loadSprites();
 raf = requestAnimationFrame(frame);
-
-// Test/debug handle (harmless in normal play): lets automated checks tap,
-// read state, and force a run without touching the visible game.
-window.__ringfall = {
-  start: primaryAction,
-  flip: flip,
-  restart: restartRun,
-  getPhase: function () { return phase; },
-  getPhaseUi: function () { return phaseUi; },
-  getScore: function () { return Math.floor(scoreFloat); },
-  getDifficulty: function () { return difficulty(); },
-  getGateInterval: function () { return gateInterval(); },
-  getSpeed: function () { return angularSpeed(); },
-  getCrashAt: function () { return crashAt; },
-  getSave: function () { return JSON.parse(JSON.stringify(memorySave)); }
-};
