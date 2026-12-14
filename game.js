@@ -19,8 +19,8 @@ var portal = {
 
 var TAU = Math.PI * 2;
 var FLIP_TIME = 0.22;
-var START_SPEED = 1.55;
-var MAX_SPEED = 3.45;
+var START_SPEED = 1.35;
+var MAX_SPEED = 3.15;
 var RESTART_LOCKOUT_MS = 450;
 // Death reveal: the ship breakup plays for this long before the Run over
 // card lands (was effectively instant; ~380ms = the old ~180ms + ~200ms).
@@ -29,9 +29,9 @@ var DEATH_REVEAL_MS = 380;
 // 1.0 this floors the realized gap at ~0.70s even if speed rises during
 // the lookahead — over 3x the 220ms flip (the old floor was 0.54s with a
 // 0.92 jitter dip, ~0.50s gate-to-gate and ~0.40s clear after a cluster).
-var MIN_GATE_INTERVAL = 0.8;
+var MIN_GATE_INTERVAL = 0.88;
 // Score at which difficulty reaches its maximum (speed, density, shrink).
-var SCORE_FOR_MAX_DIFFICULTY = 3500;
+var SCORE_FOR_MAX_DIFFICULTY = 9000;
 var SAVE_KEY = 'ringfall-save-v1';
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -219,12 +219,12 @@ function ringPos(angle, ring) { return posAt(angle, ring); }
 // multiplier, faster scoring) climbs the ramp sooner.
 function difficulty() { return clamp(scoreFloat / SCORE_FOR_MAX_DIFFICULTY, 0, 1); }
 function angularSpeed() { return START_SPEED + (MAX_SPEED - START_SPEED) * difficulty(); }
-function gateInterval() { return Math.max(MIN_GATE_INTERVAL, 1.05 - difficulty() * 0.35); }
+function gateInterval() { return Math.max(MIN_GATE_INTERVAL, 1.20 - difficulty() * 0.30); }
 function multiplier() { return 1 + Math.min(4, Math.floor(streak / 3)); }
 function objectCount() {
-  if (scoreFloat < 500) return 1;
-  if (scoreFloat < 1400) return Math.random() < 0.75 ? 1 : 2;
-  if (scoreFloat < 2400) {
+  if (scoreFloat < 800) return 1;
+  if (scoreFloat < 2000) return Math.random() < 0.75 ? 1 : 2;
+  if (scoreFloat < 3200) {
     var r1 = Math.random();
     if (r1 < 0.45) return 1;
     if (r1 < 0.85) return 2;
@@ -524,9 +524,9 @@ function resetWorld(toPhase) {
   recorded = false;
   lostUiShown = false;
   finalStats = null;
-  // ~2.5s of grace before the first gate can reach the probe at start
-  // speed (4.0 rad / 1.55 rad/s), up from ~1.7s.
-  nextGateAngle = probeAngle + 4.0;
+  // ~3.8s of grace before the first gate can reach the probe at start
+  // speed (5.2 rad / 1.35 rad/s).
+  nextGateAngle = probeAngle + 5.2;
   spawnGatesAhead();
   phase = toPhase;
   lastTime = performance.now();
@@ -680,7 +680,7 @@ function update(dt) {
     var dy = sp.y - probeP.y;
     var dist = Math.sqrt(dx * dx + dy * dy);
     var sizePx = Math.max(10, u * 0.046) * shard.sizeFactor;
-    var collideDist = pRadius + sizePx * 0.75;
+    var collideDist = pRadius * 0.90 + sizePx * 0.60;
     if (dist < collideDist) { endGame(); return; }
     var behind = probeAngle - shard.angle;
     if (dist < collideDist + grazeBand && behind > -0.15) { shard.close = true; }
@@ -960,6 +960,19 @@ function render() {
     ctx.beginPath();
     ctx.arc(0, 0, moonR, 0, TAU);
     ctx.clip();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, moonR, 0, TAU);
+    ctx.clip();
+    ctx.rotate((now / 1000) * 0.055);
+    ctx.fillStyle = 'rgba(60, 66, 84, 0.35)';
+    for (var mb = 0; mb < 3; mb += 1) {
+      var mbA = mb * 2.1;
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(mbA) * moonR * 0.42, Math.sin(mbA) * moonR * 0.42, moonR * 0.30, moonR * 0.22, mbA, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
     var moonLitGrad = ctx.createLinearGradient(-moonR, 0, moonR, 0);
     moonLitGrad.addColorStop(0, '#8b94a7');
     moonLitGrad.addColorStop(0.55, '#aeb7c6');
@@ -992,7 +1005,32 @@ function render() {
     ctx.beginPath();
     ctx.arc(c.x, c.y, coreR * 1.45, 0, TAU);
     ctx.fill();
-    drawSprite('planet', c.x, c.y, coreR * 2, 'width');
+    var planetSpin = (now / 1000) * 0.030;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(planetSpin);
+    drawSprite('planet', 0, 0, coreR * 2, 'width');
+    ctx.restore();
+    // fixed lighting: same upper-left sun as the baked highlight, laid over
+    // the disc in screen space so the terminator never turns with the texture
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, coreR * 0.995, 0, TAU);
+    ctx.clip();
+    var pLit = ctx.createLinearGradient(c.x - coreR * 0.72, c.y - coreR * 0.80, c.x + coreR * 0.62, c.y + coreR * 0.64);
+    pLit.addColorStop(0, 'rgba(255,255,255,1)');
+    pLit.addColorStop(0.5, 'rgba(238,230,244,1)');
+    pLit.addColorStop(1, 'rgba(118,102,148,1)');
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = pLit;
+    ctx.fillRect(c.x - coreR, c.y - coreR, coreR * 2, coreR * 2);
+    var pHi = ctx.createRadialGradient(c.x - coreR * 0.34, c.y - coreR * 0.36, 0, c.x - coreR * 0.34, c.y - coreR * 0.36, coreR * 0.62);
+    pHi.addColorStop(0, 'rgba(255,236,246,0.14)');
+    pHi.addColorStop(1, 'rgba(255,236,246,0)');
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = pHi;
+    ctx.fillRect(c.x - coreR, c.y - coreR, coreR * 2, coreR * 2);
+    ctx.restore();
   } else {
   var planetGrad = ctx.createRadialGradient(c.x - coreR * 0.38, c.y - coreR * 0.38, coreR * 0.06, c.x, c.y, coreR * 1.08);
   planetGrad.addColorStop(0, '#ffe3f0');
@@ -1222,41 +1260,36 @@ function render() {
       return x - Math.floor(x);
     }
     var tumbleDir = randFor(seedBase, 21) < 0.5 ? -1 : 1;
-    var tumble = randFor(seedBase, 22) * TAU + (now / 1500) * tumbleDir;
+    var tumble = randFor(seedBase, 22) * TAU + (now / 6600) * tumbleDir;
     if (spriteReady('rock')) {
       var rockD = sizePx * 1.72;
       ctx.save();
       ctx.translate(rp.x, rp.y);
-      // Hazard silhouette: a ring of jagged spikes behind the art, so danger
-      // reads by shape and not only by colour. It counter-rotates against the
-      // tumble, so the outline is still moving in any single frame.
-      var spikeOuter = rockD * 0.74;
-      var spikeInner = rockD * 0.45;
-      var spikeCount = 9;
-      ctx.save();
-      ctx.rotate(-tumble * 0.55);
-      ctx.beginPath();
-      for (var spk = 0; spk < spikeCount * 2; spk += 1) {
-        var spkA = (spk * Math.PI) / spikeCount;
-        var spkR = (spk % 2 === 0) ? spikeOuter : spikeInner;
-        var spkX = Math.cos(spkA) * spkR;
-        var spkY = Math.sin(spkA) * spkR;
-        if (spk === 0) ctx.moveTo(spkX, spkY); else ctx.lineTo(spkX, spkY);
-      }
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(255, 96, 48, 0.24)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 152, 92, 0.92)';
-      ctx.lineWidth = Math.max(1.4, u * 0.0045);
-      ctx.lineJoin = 'miter';
-      ctx.stroke();
-      ctx.restore();
       ctx.rotate(tumble);
       if (shard.close) {
         ctx.shadowColor = 'rgba(255, 120, 50, 0.85)';
         ctx.shadowBlur = 16;
       }
       drawSprite('rock', 0, 0, rockD, 'width');
+      // the texture turns, the light does not: undo the tumble, then lay a
+      // fixed terminator and highlight over the disc in screen-aligned space
+      ctx.rotate(-tumble);
+      ctx.beginPath();
+      ctx.arc(0, 0, rockD * 0.5, 0, TAU);
+      ctx.clip();
+      var rockLit = ctx.createLinearGradient(-rockD * 0.42, -rockD * 0.46, rockD * 0.36, rockD * 0.40);
+      rockLit.addColorStop(0, 'rgba(255,255,255,1)');
+      rockLit.addColorStop(0.55, 'rgba(230,224,238,1)');
+      rockLit.addColorStop(1, 'rgba(122,114,146,1)');
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = rockLit;
+      ctx.fillRect(-rockD, -rockD, rockD * 2, rockD * 2);
+      var rockHi = ctx.createRadialGradient(-rockD * 0.20, -rockD * 0.24, 0, -rockD * 0.20, -rockD * 0.24, rockD * 0.52);
+      rockHi.addColorStop(0, 'rgba(255,242,224,0.20)');
+      rockHi.addColorStop(1, 'rgba(255,242,224,0)');
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = rockHi;
+      ctx.fillRect(-rockD, -rockD, rockD * 2, rockD * 2);
       ctx.restore();
       continue;
     }
