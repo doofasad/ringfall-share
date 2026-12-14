@@ -18,6 +18,16 @@ var portal = {
 };
 
 var TAU = Math.PI * 2;
+// Scene light: one distant sun, up and to the left, in screen space.
+// The planet overlay below is a linear gradient along this vector (its axis runs
+// 1.34R across by 1.44R down from a point 0.05R/0.08R up-left of centre, which
+// normalises to this). The moon shades from the same vector, so the two can
+// never disagree about where the light is.
+var LIGHT_X = -0.681;
+var LIGHT_Y = -0.732;
+// How far the terminator sits from a body's centre, in radii, along the light.
+// Same offset for the planet overlay (0.094R up-left of centre) and the moon.
+var LIGHT_TERM = 0.094;
 var FLIP_TIME = 0.22;
 var START_SPEED = 1.35;
 var MAX_SPEED = 3.15;
@@ -953,100 +963,63 @@ function render() {
   var moonY = c.y + moonDy;
   var moonFront = moonOrbY >= 0;
   var moonR = Math.max(2.5, coreR * 0.135);
-  var sunLen = Math.hypot(-0.55, -0.68, 0.48);
-  var moonDirLen = Math.max(0.001, Math.hypot(moonDx, moonDy, moonOrbY * 0.9));
-  var moonSunDot =
-    (moonDx / moonDirLen) * (-0.55 / sunLen) +
-    (moonDy / moonDirLen) * (-0.68 / sunLen) +
-    ((moonOrbY * 0.9) / moonDirLen) * (0.48 / sunLen);
-  var moonPhaseLit = clamp(-moonSunDot, -1, 1);
-  var moonLightAngle = Math.atan2(-0.68, -0.55);
-  // shallow craters, placed off-centre so the slow spin reads as movement
-  var moonCraters = [
-    { a: 0.35, d: 0.44, s: 0.28 },
-    { a: 2.45, d: 0.58, s: 0.20 },
-    { a: 4.50, d: 0.36, s: 0.15 }
-  ];
-  function moonStops(list) {
-    // canvas wants stops ascending; sorting keeps every orbital phase safe
-    list.sort(function (x, y) { return x[0] - y[0]; });
-    return list;
-  }
   function drawMoon() {
     var mr = moonR;
+    var lx = LIGHT_X;
+    var ly = LIGHT_Y;
+    var wall = Math.max(0.6, mr * 0.05);
     ctx.save();
     ctx.translate(moonX, moonY);
-    // local +x points at the sun (upper-left), the light everything else uses
-    ctx.rotate(moonLightAngle);
+    // unlit body behind the shaded surface, so the edge stays solid
     ctx.beginPath();
     ctx.arc(0, 0, mr, 0, TAU);
-    ctx.fillStyle = '#343a4b';
+    ctx.fillStyle = '#2f3546';
     ctx.fill();
     ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, mr, 0, TAU);
     ctx.clip();
-    // lit side: a radial falloff centred on the sunward limb bows the shadow
-    // like a real crescent and keeps the terminator soft instead of a hard edge
-    var litGX = mr * 1.00;
-    var litGR = mr * 2.05;
-    var litSoft = Math.max(1.0, mr * 0.20);
-    var litTerm = (litGX + moonPhaseLit * mr) / litGR;
-    var litA = clamp(litTerm - litSoft / litGR, 0, 1);
-    var litB = clamp(litTerm + litSoft / litGR, 0, 1);
-    var litMid = clamp(litA * 0.72, 0, 1);
-    var litGrad = ctx.createRadialGradient(litGX, 0, 0, litGX, 0, litGR);
-    var litStops = moonStops([
-      [0, 'rgba(220, 227, 240, 1)'],
-      [litMid, 'rgba(205, 214, 230, 1)'],
-      [litA, 'rgba(172, 183, 202, 1)'],
-      [litB, 'rgba(120, 130, 152, 0)'],
-      [1, 'rgba(120, 130, 152, 0)']
-    ]);
-    for (var ls = 0; ls < litStops.length; ls += 1) litGrad.addColorStop(litStops[ls][0], litStops[ls][1]);
+    // surface first, flat and unlit: the moon is 8-19px across on screen, so it
+    // carries a single base tone. Craters at that size are pale dots, not detail.
     ctx.beginPath();
     ctx.arc(0, 0, mr, 0, TAU);
-    ctx.fillStyle = litGrad;
+    ctx.fillStyle = '#d9dfec';
     ctx.fill();
-    // surface detail, spun with the moon
-    var moonSpin = (now / 1000) * 0.055;
-    var moonWall = Math.max(0.7, mr * 0.10);
-    for (var mc = 0; mc < moonCraters.length; mc += 1) {
-      var mcfg = moonCraters[mc];
-      var mca = mcfg.a + moonSpin;
-      var mcx = Math.cos(mca) * mr * mcfg.d;
-      var mcy = Math.sin(mca) * mr * mcfg.d;
-      var mcr = mr * mcfg.s;
-      ctx.beginPath();
-      ctx.arc(mcx, mcy, mcr, 0, TAU);
-      ctx.fillStyle = 'rgba(46, 52, 70, 0.22)';
-      ctx.fill();
-      // sunward inner wall catches the light
-      ctx.beginPath();
-      ctx.arc(mcx, mcy, mcr * 0.9, -Math.PI * 0.46, Math.PI * 0.46);
-      ctx.strokeStyle = 'rgba(232, 239, 251, 0.11)';
-      ctx.lineWidth = moonWall;
-      ctx.stroke();
-    }
-    // one broad mottle so a large screen does not read as a flat disc
-    var motA = 1.9 + moonSpin * 0.7;
+    // light: the same sun as the planet. A gradient along the light axis shades
+    // the disc, and the terminator lands LIGHT_TERM radii toward the light from
+    // the moon's centre, the same offset the planet overlay uses. The falloff
+    // across the terminator is narrow (a bare rock, no atmosphere) but not a
+    // hard cut, and the dark limb keeps a little starlight so the edge reads.
+    var shade = ctx.createLinearGradient(lx * mr, ly * mr, -lx * mr, -ly * mr);
+    var termAt = 0.5 + LIGHT_TERM / 2; // 0 = sunward limb, 1 = anti-sun limb
+    var soft = 0.07;
+    shade.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    shade.addColorStop(clamp(termAt - soft, 0, 1), 'rgba(250, 252, 255, 1)');
+    shade.addColorStop(clamp(termAt, 0, 1), 'rgba(206, 214, 232, 1)');
+    shade.addColorStop(clamp(termAt + soft, 0, 1), 'rgba(100, 108, 130, 1)');
+    shade.addColorStop(1, 'rgba(58, 64, 84, 1)');
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = shade;
+    ctx.fillRect(-mr, -mr, mr * 2, mr * 2);
+    // limb darkening: without it the lit half reads as a flat coin, because the
+    // terminator gradient only varies along the light axis. This is the sphere
+    // turning away from the camera at every edge, strongest on the night side.
+    var limb = ctx.createRadialGradient(lx * mr * 0.22, ly * mr * 0.22, mr * 0.10, 0, 0, mr * 1.02);
+    limb.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    limb.addColorStop(0.60, 'rgba(248, 250, 255, 1)');
+    limb.addColorStop(1, 'rgba(176, 184, 204, 1)');
+    ctx.fillStyle = limb;
+    ctx.fillRect(-mr, -mr, mr * 2, mr * 2);
+    ctx.globalCompositeOperation = 'source-over';
+    // faint rim light on the sunward limb, so the lit edge catches the sun
+    var rimGrad = ctx.createLinearGradient(-lx * mr, -ly * mr, lx * mr, ly * mr);
+    rimGrad.addColorStop(0, 'rgba(188, 202, 232, 0)');
+    rimGrad.addColorStop(0.55, 'rgba(206, 220, 245, 0.06)');
+    rimGrad.addColorStop(1, 'rgba(238, 247, 255, 0.30)');
     ctx.beginPath();
-    ctx.ellipse(Math.cos(motA) * mr * 0.30, Math.sin(motA) * mr * 0.30, mr * 0.42, mr * 0.30, motA, 0, TAU);
-    ctx.fillStyle = 'rgba(58, 64, 82, 0.12)';
-    ctx.fill();
-    // faint rim light on the sunward limb
-    var rimGrad = ctx.createLinearGradient(-mr, 0, mr, 0);
-    var rimStops = moonStops([
-      [0, 'rgba(188, 202, 232, 0.10)'],
-      [0.5, 'rgba(206, 220, 245, 0.10)'],
-      [0.86, 'rgba(226, 238, 255, 0.26)'],
-      [1, 'rgba(238, 247, 255, 0.40)']
-    ]);
-    for (var rs = 0; rs < rimStops.length; rs += 1) rimGrad.addColorStop(rimStops[rs][0], rimStops[rs][1]);
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(0.5, mr - moonWall * 0.45), 0, TAU);
+    ctx.arc(0, 0, Math.max(0.5, mr - wall * 0.45), 0, TAU);
     ctx.strokeStyle = rimGrad;
-    ctx.lineWidth = moonWall;
+    ctx.lineWidth = wall;
     ctx.stroke();
     ctx.restore();
     ctx.restore();
@@ -1071,7 +1044,8 @@ function render() {
     drawSprite('planet', 0, 0, coreR * 2, 'width');
     ctx.restore();
     // fixed lighting: same upper-left sun as the baked highlight, laid over
-    // the disc in screen space so the terminator never turns with the texture
+    // the disc in screen space so the terminator never turns with the texture.
+    // Its axis is LIGHT_X/LIGHT_Y above: the moon shades from the same vector.
     ctx.save();
     ctx.beginPath();
     ctx.arc(c.x, c.y, coreR * 0.995, 0, TAU);
