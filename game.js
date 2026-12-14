@@ -667,7 +667,7 @@ function update(dt) {
       streakTimer = 3.5;
       var pts = 25 * multiplier();
       scoreFloat += pts;
-      addFloater(op.x, op.y - Math.max(26, unit() * 0.03), '+' + pts, '#7df0d4');
+      addFloater(op.x, op.y - Math.max(38, unit() * 0.046), '+' + pts, '#7df0d4');
       burst(op.x, op.y, '#7df0d4', 12, 120, 0.45, 3.5);
       sfxOrb(streak);
     }
@@ -692,7 +692,7 @@ function update(dt) {
       streakTimer = 3.5;
       var gpts = 50 * multiplier();
       scoreFloat += gpts;
-      addFloater(sp.x, sp.y - Math.max(30, unit() * 0.034), 'GRAZE +' + gpts, '#ffd166');
+      addFloater(sp.x, sp.y - Math.max(48, unit() * 0.058), 'GRAZE +' + gpts, '#ffd166');
       burst(sp.x, sp.y, '#ffd166', 8, 100, 0.4, 3);
       sfxGraze();
     }
@@ -1656,7 +1656,7 @@ function render() {
     // mud over busy art, then fade.
     ctx.globalAlpha = clamp(fl.life / (fl.maxLife * 0.66), 0, 1);
     // Dark outline first: the text has to read over rocks, cells and the ring.
-    ctx.lineWidth = Math.max(3, fontSize * 0.34);
+    ctx.lineWidth = Math.max(2.5, fontSize * 0.18);
     ctx.strokeStyle = 'rgba(3, 8, 16, 0.92)';
     ctx.strokeText(fl.text, fl.x, fl.y);
     ctx.fillStyle = fl.color;
