@@ -1,0 +1,31 @@
+name: Publish to itch.io
+
+# Manual only: nothing runs until you press Run workflow.
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v4
+
+      - name: Stage the build (index.html must sit at the zip root)
+        run: |
+          mkdir -p dist
+          cp index.html style.css game.js README.txt dist/
+          cp -r sprites fonts dist/
+          ls -R dist | head -40
+
+      - name: Install butler
+        run: |
+          curl -sSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+          ./butler/butler version
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: ./butler/butler push dist doofasad/ringfall:html5 --userversion "${GITHUB_SHA::7}"
