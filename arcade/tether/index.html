@@ -16,6 +16,17 @@ html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
   font-variant-numeric:tabular-nums;text-transform:uppercase}
 .hud .lbl{opacity:.42;font-size:9px;letter-spacing:.22em;margin-bottom:5px}
 .hud .val{font-size:22px;font-weight:600;letter-spacing:.04em;color:#e8fbff}
+.tut{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 58px);z-index:4;
+  background:rgba(7,18,28,.86);border:1px solid rgba(127,230,255,.34);border-radius:14px;
+  padding:13px 16px 14px;text-align:center;pointer-events:none;
+  box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.tut .step{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:#5f8698;margin-bottom:6px}
+.tut .txt{font-size:15px;line-height:1.4;color:#eafcff}
+.help{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);width:36px;height:36px;
+  border-radius:50%;border:1px solid rgba(127,230,255,.30);background:rgba(7,18,28,.72);color:#7fe6ff;
+  font-size:16px;line-height:1;z-index:6;font-family:inherit;padding:0;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.help:active{background:rgba(127,230,255,.18)}
 .card{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-align:center;padding:32px 26px;z-index:5;
   background:radial-gradient(120% 80% at 50% 42%,rgba(6,14,24,.62),rgba(2,4,8,.95))}
@@ -40,6 +51,12 @@ h1{font-size:30px;letter-spacing:.4em;margin:0 0 10px .4em;font-weight:700;color
   <div style="text-align:right"><div class="lbl">Orbs</div><div class="val" id="orbs">0</div></div>
 </div>
 
+<div class="tut hide" id="tut">
+  <div class="step" id="tutstep">1 / 3</div>
+  <div class="txt" id="tuttext"></div>
+</div>
+<button class="help hide" id="help" type="button" aria-label="Replay tutorial">?</button>
+
 <div class="card" id="start">
   <h1>TETHER</h1>
   <div class="sub">Your ship is on a rope. Shorten it and you swing faster.</div>
@@ -63,6 +80,8 @@ var elScore=document.getElementById('score'), elOrbs=document.getElementById('or
 var elStart=document.getElementById('start'), elOver=document.getElementById('over');
 var elBestStart=document.getElementById('bestStart'), elBestEnd=document.getElementById('bestEnd');
 var elFinal=document.getElementById('finalScore');
+var elTut=document.getElementById('tut'), elTutStep=document.getElementById('tutstep');
+var elTutText=document.getElementById('tuttext'), elHelp=document.getElementById('help');
 var TAU=Math.PI*2;
 
 var w=0,h=0,dpr=1,unit=390;
@@ -70,7 +89,8 @@ var S={
   state:'start', score:0, orbs:0, best:0,
   ax:0, ay:0, L:120, Lmin:50, Lmax:170,
   th:-1.1, om:0.9, reel:false,
-  trail:[], orblist:[], mines:[], flash:0, shake:0, t:0, grace:0
+  trail:[], orblist:[], mines:[], flash:0, shake:0, t:0, grace:0,
+  tut:{active:false,step:1,idle:0,lRef:0,orbs0:0}
 };
 var g=1170;
 
@@ -146,11 +166,73 @@ function spawnMine(){
   }
 }
 
+var TUTKEY='tether.tut.v1';
+function tutDone(){ try{ return localStorage.getItem(TUTKEY)==='1'; }catch(e){ return true; } }
+function tutMark(){ try{ localStorage.setItem(TUTKEY,'1'); }catch(e){} }
+function tutText(){
+  var t=S.tut;
+  elTutStep.textContent=t.step+' / 3';
+  elTutText.textContent = t.step===1 ? 'Hold anywhere to pull the rope in.'
+    : t.step===2 ? 'Let go and you swing wide.'
+    : 'Swing through the orb.';
+  elTut.classList.remove('hide');
+}
+function tutHide(){ elTut.classList.add('hide'); }
+function tutStart(){
+  S.tut={active:true,step:1,idle:0,lRef:0,orbs0:S.orbs};
+  S.th=-1.15; S.om=1.05; S.reel=false;
+  S.L=S.Lmax*0.56; S.tut.lRef=S.L;
+  S.mines=[]; S.orblist=[]; S.trail=[];
+  S.grace=999;
+  tutText();
+}
+function tutPlaceOrb(){
+  // the bottom of the swing: every pendulum crosses it, so the orb is always reachable
+  S.orblist=[{a:Math.PI/2, r:S.L, ph:0, tut:true}];
+}
+function tutFinish(){
+  S.tut.active=false;
+  tutMark(); tutHide();
+  S.grace=0.8;
+  S.orblist=S.orblist.filter(function(o){ return !o.tut; });
+  if(S.orblist.length<2) spawnOrb();
+  spawnMine(); spawnMine();
+  beep(700,1100,0.18,'sine',0.1);
+}
+function tutUpdate(dt){
+  var T=S.tut;
+  if(!T.active) return;
+  T.idle+=dt;
+  if(T.step===1){
+    if(!S.reel){ T.lRef=S.L; }
+    else if((T.lRef-S.L)>22){ T.step=2; T.idle=0; T.lRef=S.L; T.relT=0; tutText(); }
+  } else if(T.step===2){
+    if(S.reel){ T.relT=0; T.lRef=S.L; }
+    else {
+      T.relT=(T.relT||0)+dt;
+      if(T.relT>0.2 && (S.L-T.lRef)>10){ T.step=3; T.idle=0; T.orbs0=S.orbs; tutPlaceOrb(); tutText(); }
+    }
+  } else if(T.step===3){
+    if(S.orblist.length && S.orblist[0].tut){ S.orblist[0].r=S.L; }
+    if(S.orbs>T.orbs0){ tutFinish(); }
+  }
+}
+function replayTut(){
+  if(S.state!=='play'){ elStart.classList.add('hide'); elOver.classList.add('hide'); newRun(); return; }
+  tutStart();
+}
+
 function newRun(){
   S.state='play'; S.score=0; S.orbs=0; S.th=-1.1; S.om=0.62; S.reel=false; S.grace=1.3;
   S.L=S.Lmax*0.62; S.trail=[]; S.orblist=[]; S.mines=[]; S.flash=0; S.shake=0; S.t=0;
-  for(var i=0;i<3;i++) spawnOrb();
-  for(var j=0;j<2;j++) spawnMine();
+  S.tut={active:false,step:1,idle:0,lRef:0,orbs0:0};
+  if(!tutDone()){
+    tutStart();
+  } else {
+    for(var i=0;i<3;i++) spawnOrb();
+    for(var j=0;j<2;j++) spawnMine();
+  }
+  elHelp.classList.remove('hide');
   syncHud();
 }
 function syncHud(){ elScore.textContent=S.score; elOrbs.textContent=S.orbs; }
@@ -202,11 +284,11 @@ function update(dt){
   // reel / let out
   var Lold=S.L;
   if(S.reel) S.L=Math.max(S.Lmin, S.L-215*dt);
-  else S.L=Math.min(S.Lmax, S.L+215*dt);
+  else if(!(S.tut.active && S.tut.step===1)) S.L=Math.min(S.Lmax, S.L+215*dt);
   if(S.L!==Lold) S.om *= (Lold/S.L);
 
   // pendulum
-  var alpha=-(g*Math.cos(S.th))/Math.max(24,S.L);
+  var alpha=(g*Math.cos(S.th))/Math.max(24,S.L);
   S.om += alpha*dt;
   S.om *= (1-0.30*dt);
   S.om=Math.max(-5.6,Math.min(5.6,S.om));
@@ -238,12 +320,15 @@ function update(dt){
     if(mn.r<S.Lmin*1.15){ mn.r=S.Lmin*1.15; mn.rd=Math.abs(mn.rd); }
     mn.rot += dt*0.9;
     var mx=S.ax+mn.r*Math.cos(mn.a), my=S.ay+mn.r*Math.sin(mn.a);
-    if(S.grace<=0 && Math.hypot(mx-sp.x,my-sp.y) < unit*0.050) { die(); return; }
+    if(S.grace<=0 && !S.tut.active && Math.hypot(mx-sp.x,my-sp.y) < unit*0.050) { die(); return; }
   }
   // spawn more mines with score
-  var want=Math.min(8, 2+Math.floor(S.score/70));
-  if(S.mines.length<want && Math.random()<0.9*dt+0.02) spawnMine();
-  if(S.orblist.length<3) spawnOrb();
+  if(!S.tut.active){
+    var want=Math.min(8, 2+Math.floor(S.score/70));
+    if(S.mines.length<want && Math.random()<0.9*dt+0.02) spawnMine();
+    if(S.orblist.length<3) spawnOrb();
+  }
+  tutUpdate(dt);
 }
 
 function jumpAnchor(){
@@ -323,6 +408,11 @@ function draw(){
     ctx.beginPath(); ctx.arc(ox,oy,unit*0.06,0,TAU); ctx.fill();
     ctx.fillStyle='rgba(215,255,245,0.95)';
     ctx.beginPath(); ctx.arc(ox,oy,unit*0.014*(1+0.12*pu),0,TAU); ctx.fill();
+    if(ob.tut && S.tut.active && S.tut.idle>3.0){
+      var oa=0.32+0.34*Math.sin(S.t*5.4);
+      ctx.strokeStyle='rgba(190,255,235,'+oa+')'; ctx.lineWidth=2.2;
+      ctx.beginPath(); ctx.arc(ox,oy,unit*0.085,0,TAU); ctx.stroke();
+    }
   }
 
   // mines
@@ -373,6 +463,14 @@ function draw(){
   ctx.closePath(); ctx.fill();
   ctx.restore();
 
+  // tutorial nudge: pulse the thing he is meant to touch
+  if(S.tut.active && S.tut.idle>3.0 && S.tut.step<3){
+    var pa=0.28+0.30*Math.sin(S.t*5.0);
+    ctx.strokeStyle='rgba(190,250,255,'+pa+')';
+    ctx.lineWidth=2.2;
+    ctx.beginPath(); ctx.arc(sp.x,sp.y,unit*0.085,0,TAU); ctx.stroke();
+  }
+
   // anchor jump flash
   if(S.flash>0){
     ctx.fillStyle='rgba(160,235,255,'+(0.30*S.flash)+')';
@@ -394,7 +492,9 @@ function frame(ts){
 loadBest(); resize(); showStart();
 S.L=S.Lmax*0.62;
 requestAnimationFrame(frame);
-window.__tether={S:S,newRun:newRun};
+elHelp.addEventListener('pointerdown',function(e){ e.stopPropagation(); e.preventDefault(); audio(); replayTut(); });
+elHelp.addEventListener('click',function(e){ e.stopPropagation(); });
+window.__tether={S:S,newRun:newRun,replayTut:replayTut};
 })();
 </script>
 </body>
