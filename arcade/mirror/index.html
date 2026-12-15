@@ -16,6 +16,15 @@ html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
   font-variant-numeric:tabular-nums;text-transform:uppercase}
 .hud .lbl{opacity:.42;font-size:9px;letter-spacing:.22em;margin-bottom:5px}
 .hud .val{font-size:22px;font-weight:600;letter-spacing:.04em;color:#e8fbff}
+.tut{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 58px);z-index:6;
+  background:rgba(7,18,28,.88);border:1px solid rgba(127,230,255,.34);border-radius:14px;
+  padding:13px 16px 14px;text-align:center;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.tut .step{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:#5f8698;margin-bottom:6px}
+.tut .txt{font-size:15px;line-height:1.4;color:#eafcff}
+.help{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);width:36px;height:36px;
+  border-radius:50%;border:1px solid rgba(127,230,255,.30);background:rgba(7,18,28,.72);color:#7fe6ff;
+  font-size:16px;line-height:1;z-index:7;font-family:inherit;padding:0;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
 .card{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-align:center;padding:32px 26px;z-index:5;
   background:radial-gradient(120% 80% at 50% 42%,rgba(6,14,24,.62),rgba(2,4,8,.95))}
@@ -40,6 +49,12 @@ h1{font-size:30px;letter-spacing:.4em;margin:0 0 10px .4em;font-weight:700;color
   <div style="text-align:right"><div class="lbl">Best</div><div class="val" id="bestHud">0</div></div>
 </div>
 
+<div class="tut hide" id="tut">
+  <div class="step" id="tutstep">1 / 2</div>
+  <div class="txt" id="tuttext"></div>
+</div>
+<button class="help hide" id="help" type="button" aria-label="Replay tutorial">?</button>
+
 <div class="card" id="start">
   <h1>MIRROR</h1>
   <div class="sub">Two ships, one hand. They move as one, mirrored across the line.</div>
@@ -63,12 +78,15 @@ var elScore=document.getElementById('score'), elBestHud=document.getElementById(
 var elStart=document.getElementById('start'), elOver=document.getElementById('over');
 var elBestStart=document.getElementById('bestStart'), elBestEnd=document.getElementById('bestEnd');
 var elFinal=document.getElementById('finalScore');
+var elTut=document.getElementById('tut'), elTutStep=document.getElementById('tutstep');
+var elTutText=document.getElementById('tuttext'), elHelp=document.getElementById('help');
 var TAU=Math.PI*2;
 
 var w=0,h=0,dpr=1,cx=0,maxOff=100,shipY=0,shipR=11,dxMin=12;
 var S={
   state:'start', score:0, best:0, dx:0, t:0, rocks:[], orbs:[],
-  spawnT:0, orbT:0, speed:300, stars:[], shake:0, flash:0
+  spawnT:0, orbT:0, speed:300, stars:[], shake:0, flash:0,
+  tut:{active:false,step:1,idle:0,dx0:0,rockOff:0}
 };
 
 function loadBest(){ try{ S.best=parseInt(localStorage.getItem('mirror.best')||'0',10)||0; }catch(e){ S.best=0; } }
@@ -109,9 +127,43 @@ function beep(f1,f2,dur,type,vol){
   }catch(e){}
 }
 
+var TUTKEY='mirror.tut.v1';
+function tutDone(){ try{ return localStorage.getItem(TUTKEY)==='1'; }catch(e){ return true; } }
+function tutMark(){ try{ localStorage.setItem(TUTKEY,'1'); }catch(e){} }
+function tutText(){
+  elTutStep.textContent=S.tut.step+' / 2';
+  elTutText.textContent = S.tut.step===1 ? 'Drag. Both ships move as one.' : 'Rocks fall on one side. Move off it.';
+  elTut.classList.remove('hide');
+}
+function tutStart(){
+  S.tut={active:true,step:1,idle:0,dx0:S.dx,rockOff:0};
+  S.rocks=[]; S.orbs=[]; S.spawnT=999; S.orbT=999;
+  tutText();
+}
+function tutFinish(){ S.tut.active=false; tutMark(); elTut.classList.add('hide'); S.spawnT=0.5; S.orbT=1.2; }
+function tutUpdate(dt){
+  var T=S.tut;
+  if(!T.active) return;
+  T.idle+=dt;
+  if(T.step===1){
+    if(Math.abs(S.dx-T.dx0)>14){ T.step=2; T.idle=0; tutText();
+      T.rockOff=S.dx; S.rocks.push({off:S.dx,y:-30,sz:shipR*1.7,rot:0,spin:0.6,verts:[1,1,1,1,1,1]});
+    }
+  } else if(T.step===2){
+    if(Math.abs(S.dx-T.rockOff)>18) tutFinish();
+  }
+}
+function replayTut(){
+  if(S.state!=='play'){ elStart.classList.add('hide'); elOver.classList.add('hide'); newRun(); return; }
+  tutStart();
+}
+
 function newRun(){
   S.state='play'; S.score=0; S.dx=dxMin; S.t=0; S.rocks=[]; S.orbs=[]; S.spawnT=0.6; S.orbT=1.2;
   S.speed=300; S.shake=0; S.flash=0;
+  S.tut={active:false,step:1,idle:0,dx0:0,rockOff:0};
+  elHelp.classList.remove('hide');
+  if(!tutDone()) tutStart();
   syncHud();
 }
 function syncHud(){ elScore.textContent=Math.floor(S.score); elBestHud.textContent=S.best; }
@@ -194,13 +246,13 @@ function update(dt){
 
   // spawn
   S.spawnT-=dt;
-  if(S.spawnT<=0){
+  if(S.spawnT<=0 && !S.tut.active){
     spawnRock();
     if(S.t>12 && Math.random()<0.30) spawnRock();
     S.spawnT=Math.max(0.40, 0.95 - S.t*0.008);
   }
   S.orbT-=dt;
-  if(S.orbT<=0){ if(S.orbs.length<3) spawnOrb(); S.orbT=1.6+Math.random()*1.4; }
+  if(S.orbT<=0 && !S.tut.active){ if(S.orbs.length<3) spawnOrb(); S.orbT=1.6+Math.random()*1.4; }
 
   // a ship's side is read off its actual position, not assumed from the drag sign
   S.dx=Math.max(dxMin,Math.min(maxOff,S.dx));
@@ -221,7 +273,7 @@ function update(dt){
       var ship=ships[si];
       if(ship.side!==rockSide) continue;   // only the ship on this side can be hit
       var dd=Math.hypot(rx-ship.x, r.y-ship.y);
-      if(dd < r.sz*0.78 + shipR*0.82){ die(); return; }
+      if(dd < r.sz*0.78 + shipR*0.82){ if(S.tut.active) continue; die(); return; }
     }
   }
   for(var j=S.orbs.length-1;j>=0;j--){
@@ -240,6 +292,7 @@ function update(dt){
       S.orbs.splice(j,1); S.score+=12; syncHud(); beep(920,1500,0.09,'sine',0.08);
     }
   }
+  tutUpdate(dt);
   syncHud();
 }
 
@@ -319,6 +372,14 @@ function draw(){
     ctx.beginPath(); ctx.arc(ox,o.y,5.5+pu*1.2,0,TAU); ctx.stroke();
   }
 
+  // tutorial nudge
+  if(S.tut.active && S.tut.idle>3){
+    var na=0.26+0.30*Math.sin(S.t*5);
+    ctx.strokeStyle='rgba(190,250,255,'+na+')'; ctx.lineWidth=2.2;
+    ctx.beginPath(); ctx.arc(cx+S.dx,shipY,shipR*2.1,0,TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx-S.dx,shipY,shipR*2.1,0,TAU); ctx.stroke();
+  }
+
   // ships
   ship(cx+S.dx, shipY, shipR, 1);
   ship(cx-S.dx, shipY, shipR, 1);
@@ -341,7 +402,9 @@ function frame(ts){
 
 loadBest(); resize(); showStart(); syncHud();
 requestAnimationFrame(frame);
-window.__mirror={S:S,newRun:newRun};
+elHelp.addEventListener('pointerdown',function(e){ e.stopPropagation(); e.preventDefault(); audio(); replayTut(); });
+elHelp.addEventListener('click',function(e){ e.stopPropagation(); });
+window.__mirror={S:S,newRun:newRun,replayTut:replayTut};
 })();
 </script>
 </body>
