@@ -788,19 +788,9 @@ function draw(){
 
   var introA=Math.min(1,S.intro/0.40);
   ctx.save(); ctx.globalAlpha=introA;
-  for(var p=0;p<S.planets.length;p++) drawPlanet(S.planets[p],S.t);
-  // the ship draws over the sky but never over a planet: the discs are cut out of the clip
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0,0,w,h);
-  for(var cp=0;cp<S.planets.length;cp++){
-    var cq=planetPos(S.planets[cp],S.t);
-    ctx.moveTo(cq.x+cq.r,cq.y);
-    ctx.arc(cq.x,cq.y,cq.r+0.6,0,TAU);
-  }
-  ctx.clip('evenodd');
+  // ship first: the planet it hides behind really covers it
   drawEnemy(S.t);
-  ctx.restore();
+  for(var p=0;p<S.planets.length;p++) drawPlanet(S.planets[p],S.t);
   drawCoverHint(S.t);
   ctx.restore();
 
