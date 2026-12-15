@@ -10,7 +10,7 @@
 html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#cfe9f5}
-#c{display:block;width:100%;height:100%}
+#c{display:block;width:100%;height:100%;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
 .hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 16px) 20px 0;
   display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:3;
   font-variant-numeric:tabular-nums;letter-spacing:.14em;font-size:12px;text-transform:uppercase}
@@ -78,7 +78,8 @@ var S={
   cells:null, segs:[], shards:[], exit:{x:W-1,y:0},
   px:0.5, py:H-0.5, vx:0, vy:0,
   hunter:{x:0,y:0,tx:0,ty:0,cx:0,cy:0,alert:0,lit:0,pcx:-1,pcy:-1},
-  charges:3, chargeT:0, pings:[], litT:0, t:0, shake:0
+  charges:3, chargeT:0, pings:[], litT:0, t:0, shake:0,
+  walk:[], trail:[]
 };
 
 /* ---------- storage ---------- */
@@ -184,6 +185,7 @@ function buildMaze(level){
   hn.tx=hn.x; hn.ty=hn.y; hn.alert=0; hn.lit=0; hn.pcx=-1; hn.pcy=-1;
 
   S.px=startX+0.5; S.py=startY+0.5;
+  S.walk=[]; S.trail=[];
 }
 
 /* ---------- audio ---------- */
@@ -225,6 +227,7 @@ function syncHud(){
 }
 function die(){
   S.state='over';
+  S.walk=[];
   if(S.score>S.best){ S.best=S.score; saveBest(); }
   elFinal.textContent=S.score;
   elBestEnd.textContent='Best '+S.best;
@@ -304,6 +307,30 @@ function openNeighbors(x,y){
   if(!c.e && x<W-1) out.push([x+1,y]);
   return out;
 }
+function bfsPath(fx,fy,tx,ty){
+  if(fx===tx&&fy===ty) return [];
+  var prev=new Array(W*H).fill(-1), seen=new Array(W*H).fill(false);
+  var si=idx(fx,fy), ti=idx(tx,ty);
+  var q=[si], found=false; seen[si]=true;
+  while(q.length){
+    var cur=q.shift(), cx=cur%W, cy=(cur/W)|0;
+    var nb=openNeighbors(cx,cy);
+    for(var i=0;i<nb.length;i++){
+      var ni=idx(nb[i][0],nb[i][1]);
+      if(seen[ni]) continue;
+      seen[ni]=true; prev[ni]=cur;
+      if(ni===ti){ found=true; break; }
+      q.push(ni);
+    }
+    if(found) break;
+  }
+  if(!found) return [];
+  var out=[], step=ti;
+  while(step!==si && step!==-1){ out.push([step%W,(step/W)|0]); step=prev[step]; }
+  out.reverse();
+  return out;
+}
+
 function bfsStep(fx,fy,tx,ty){
   var prev=new Array(W*H).fill(-1), seen=new Array(W*H).fill(false);
   var si=idx(fx,fy), ti=idx(tx,ty);
@@ -358,45 +385,107 @@ function updateHunter(dt){
 
 /* ---------- input ---------- */
 var ptr={down:false,x:0,y:0,sx:0,sy:0,t0:0,moved:false};
+var pointerSeen=false;
 function toCell(clientX,clientY){
   return {x:(clientX-ox)/cell, y:(clientY-oy)/cell};
 }
-document.addEventListener('pointerdown',function(e){
-  e.preventDefault();
+function steerTo(clientX,clientY){
+  if(S.state!=='play') return;
+  var c=toCell(clientX,clientY);
+  var tx=Math.max(0,Math.min(W-1,Math.floor(c.x)));
+  var ty=Math.max(0,Math.min(H-1,Math.floor(c.y)));
+  var fx=Math.max(0,Math.min(W-1,Math.floor(S.px)));
+  var fy=Math.max(0,Math.min(H-1,Math.floor(S.py)));
+  if(tx===fx&&ty===fy){ S.walk=[]; return; }
+  var path=bfsPath(fx,fy,tx,ty);
+  if(path.length) S.walk=path;
+}
+function stepCell(dx,dy){
+  var fx=Math.max(0,Math.min(W-1,Math.floor(S.px)));
+  var fy=Math.max(0,Math.min(H-1,Math.floor(S.py)));
+  var tx=Math.max(0,Math.min(W-1,fx+dx)), ty=Math.max(0,Math.min(H-1,fy+dy));
+  var path=bfsPath(fx,fy,tx,ty);
+  if(path.length) S.walk=path;
+}
+function onDown(e){
+  if(e.cancelable) e.preventDefault();
   audio();
   if(S.state==='start'){ elStart.classList.add('hide'); newRun(); return; }
   if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
-  ptr.down=true; ptr.x=e.clientX; ptr.y=e.clientY; ptr.sx=e.clientX; ptr.sy=e.clientY;
-  ptr.t0=performance.now(); ptr.moved=false;
-}, {passive:false});
-document.addEventListener('pointermove',function(e){
+  ptr.down=true; ptr.x=e.clientX; ptr.y=e.clientY;
+  ptr.sx=e.clientX; ptr.sy=e.clientY; ptr.t0=performance.now(); ptr.moved=false;
+  try{ if(e.target && e.target.setPointerCapture && e.pointerId!==undefined) e.target.setPointerCapture(e.pointerId); }catch(err){}
+}
+function onMove(e){
   if(!ptr.down) return;
   ptr.x=e.clientX; ptr.y=e.clientY;
-  if(Math.hypot(ptr.x-ptr.sx, ptr.y-ptr.sy)>10) ptr.moved=true;
-}, {passive:false});
-function endPointer(){
+  if(!ptr.moved && Math.hypot(ptr.x-ptr.sx,ptr.y-ptr.sy)>8) ptr.moved=true;
+  if(ptr.moved) steerTo(ptr.x,ptr.y);
+}
+function onUp(e){
   if(!ptr.down) return;
   ptr.down=false;
-  var dt=performance.now()-ptr.t0;
-  if(!ptr.moved && dt<280) ping();
+  var held=performance.now()-ptr.t0;
+  if(!ptr.moved && held<320) ping();
 }
-document.addEventListener('pointerup',endPointer);
-document.addEventListener('pointercancel',function(){ ptr.down=false; });
+document.addEventListener('pointerdown',function(e){ pointerSeen=true; onDown(e); },{passive:false});
+document.addEventListener('pointermove',onMove,{passive:false});
+document.addEventListener('pointerup',onUp,{passive:false});
+document.addEventListener('pointercancel',function(){ ptr.down=false; },{passive:false});
+document.addEventListener('lostpointercapture',function(){ ptr.down=false; },{passive:false});
+document.addEventListener('contextmenu',function(e){ e.preventDefault(); });
 
-var keys={};
+// touch fallback, used only if this browser never delivers pointer events
+document.addEventListener('touchstart',function(e){
+  if(pointerSeen) return;
+  var t=e.touches[0]; if(!t) return;
+  onDown({cancelable:e.cancelable,preventDefault:function(){ if(e.cancelable) e.preventDefault(); },
+    clientX:t.clientX, clientY:t.clientY, pointerId:1, target:null});
+},{passive:false});
+document.addEventListener('touchmove',function(e){
+  if(pointerSeen) return;
+  var t=e.touches[0]; if(!t) return;
+  e.preventDefault();
+  onMove({clientX:t.clientX, clientY:t.clientY});
+},{passive:false});
+document.addEventListener('touchend',function(e){
+  if(pointerSeen) return;
+  onUp({});
+},{passive:false});
+
 window.addEventListener('keydown',function(e){
-  keys[e.key.toLowerCase()]=true;
+  var k=e.key.toLowerCase();
   if(e.key===' '||e.key==='Enter'){
     e.preventDefault();
     if(S.state==='start'){ elStart.classList.add('hide'); newRun(); }
     else if(S.state==='over'){ elOver.classList.add('hide'); newRun(); }
     else ping();
   }
-  if(e.key==='p'&&S.state==='play') ping();
+  if(S.state==='play'){
+    if(k==='arrowleft'||k==='a') stepCell(-1,0);
+    if(k==='arrowright'||k==='d') stepCell(1,0);
+    if(k==='arrowup'||k==='w') stepCell(0,-1);
+    if(k==='arrowdown'||k==='s') stepCell(0,1);
+    if(k==='p') ping();
+  }
 });
-window.addEventListener('keyup',function(e){ keys[e.key.toLowerCase()]=false; });
 
 /* ---------- update ---------- */
+function updateWalk(dt){
+  var sp=3.5, remain=sp*dt, moved=false, guard=0;
+  while(remain>0 && S.walk.length && guard<10){
+    guard++;
+    var n=S.walk[0];
+    var tx=n[0]+0.5, ty=n[1]+0.5;
+    var dx=tx-S.px, dy=ty-S.py, d=Math.hypot(dx,dy);
+    if(d<=remain){ S.px=tx; S.py=ty; remain-=d; S.walk.shift(); moved=true; }
+    else if(d>0){ S.px+=dx/d*remain; S.py+=dy/d*remain; remain=0; moved=true; }
+    else { S.walk.shift(); }
+  }
+  if(moved){ S.trail.push({x:S.px,y:S.py}); if(S.trail.length>28) S.trail.shift(); }
+  else if(S.trail.length) S.trail.shift();
+}
+
 function update(dt){
   S.t+=dt;
   if(S.state!=='play'){
@@ -409,21 +498,8 @@ function update(dt){
     S.chargeT+=dt;
     if(S.chargeT>=2.4){ S.chargeT=0; S.charges++; syncHud(); }
   }
-  // movement: toward the finger while held
-  var mvx=0, mvy=0;
-  if(ptr.down){
-    var t=toCell(ptr.x,ptr.y);
-    var dx=t.x-S.px, dy=t.y-S.py, d=Math.hypot(dx,dy);
-    if(d>0.12){ mvx=dx/d; mvy=dy/d; }
-  }
-  var kx=(keys['arrowright']||keys['d']?1:0)-(keys['arrowleft']||keys['a']?1:0);
-  var ky=(keys['arrowdown']||keys['s']?1:0)-(keys['arrowup']||keys['w']?1:0);
-  if(kx||ky){ var kd=Math.hypot(kx,ky); mvx=kx/kd; mvy=ky/kd; }
-  var sp=3.35;
-  if(mvx||mvy){
-    collideMove(mvx*sp*dt, 0);
-    collideMove(0, mvy*sp*dt);
-  }
+  // movement: walk the corridors toward the finger's cell
+  updateWalk(dt);
 
   // decay walls
   for(var i=0;i<S.segs.length;i++){
@@ -544,6 +620,13 @@ function draw(){
     ctx.beginPath(); ctx.arc(pg.x*cell,pg.y*cell,pg.r*cell,0,TAU); ctx.stroke();
   }
 
+  // motion trail, so movement is readable in the dark
+  for(var ti=0;ti<S.trail.length;ti++){
+    var tp=S.trail[ti], tf=(ti+1)/S.trail.length;
+    ctx.fillStyle='rgba(120,230,255,'+(0.46*tf*tf)+')';
+    ctx.beginPath(); ctx.arc(tp.x*cell,tp.y*cell,cell*0.065*tf+0.8,0,TAU); ctx.fill();
+  }
+
   // player
   var px=S.px*cell, py=S.py*cell, pr=cell*0.2;
   var pg2=ctx.createRadialGradient(px,py,0,px,py,cell*0.7);
@@ -554,6 +637,11 @@ function draw(){
   ctx.beginPath(); ctx.arc(px,py,cell*0.7,0,TAU); ctx.fill();
   ctx.fillStyle='#eafcff';
   ctx.beginPath(); ctx.arc(px,py,pr*0.62,0,TAU); ctx.fill();
+  // faint ring of light so the player is always findable
+  var ringA=0.24+0.12*Math.sin(S.t*3.2);
+  ctx.strokeStyle='rgba(160,245,255,'+ringA+')';
+  ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.arc(px,py,cell*0.34,0,TAU); ctx.stroke();
   ctx.globalCompositeOperation='source-over';
   ctx.restore();
 
