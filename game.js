@@ -281,7 +281,7 @@ function bestScore() { return memorySave.bestScore; }
 // they read as a diagram; with it the phone is untouched (the cap never binds
 // in portrait) and every other aspect ratio keeps the same picture, smaller.
 function fieldBase() { return Math.max(120, Math.min(viewW || 360, viewH || 640)); }
-function unit() { return Math.min(fieldBase(), ((viewH || 640) * 0.70) / 0.83); }
+function unit() { return Math.min(fieldBase(), ((viewH || 640) * 0.80) / 0.83); }
 function centre() {
   // When the height cap is what decides the scale the playfield is a disc in a
   // wide window: centre it in the window. In portrait keep the low centre that
