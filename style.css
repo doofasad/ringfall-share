@@ -269,3 +269,12 @@ body { -webkit-tap-highlight-color: transparent; }
   font-weight: 400;
   letter-spacing: 0.02em;
 }
+
+/* ---- portrait gate: hold the run while a phone frame is landscape ----
+   itch sizes its player frame from the project's embed settings, so a phone
+   can be handed a landscape frame. The gate takes that frame fullscreen on a
+   tap and asks for a portrait lock instead of letting the run play sideways. */
+.portrait-gate { z-index: 40; background: rgba(3, 6, 14, 0.84); }
+.portrait-gate .panel-actions { display: flex; }
+.portrait-gate .panel-title { font-size: 38px; }
+.portrait-gate .panel-sub { max-width: 250px; margin-left: auto; margin-right: auto; }

@@ -1770,6 +1770,7 @@ function resize() {
   bgGradient = null;
   vignetteGradient = null;
   render();
+  updatePortraitGate();
 }
 var resizeObserver = null;
 try {
@@ -1778,6 +1779,81 @@ try {
 } catch (e) {
   window.addEventListener('resize', resize);
 }
+
+// ---- portrait gate ----
+// Ringfall is a portrait game. itch's HTML5 player sizes the frame from the
+// project's embed settings, so on a phone it can hand us a landscape frame
+// (640x360 by default). Rather than let the run play sideways, take the frame
+// fullscreen and ask for a portrait lock on the first tap, and while the frame
+// is still landscape on a phone hold the run behind a short prompt.
+var gateTapped = false;
+var portraitGateEl = document.getElementById('portraitGate');
+var portraitGateNote = document.getElementById('portraitGateNote');
+var portraitGateBtn = document.getElementById('portraitGateBtn');
+
+function phoneLike() {
+  try {
+    var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var touch = (navigator.maxTouchPoints || 0) > 0;
+    var sc = window.screen || {};
+    var sw = sc.width || 0;
+    var sh = sc.height || 0;
+    var minSide = sw && sh ? Math.min(sw, sh) : 0;
+    return (coarse || touch) && minSide > 0 && minSide <= 820;
+  } catch (e) { return false; }
+}
+function deviceUpright() {
+  try {
+    var o = window.screen && window.screen.orientation;
+    if (o && o.type) return o.type.indexOf('portrait') === 0;
+  } catch (e) {}
+  var sc = window.screen || {};
+  return (sc.height || 0) >= (sc.width || 0);
+}
+function inFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+function tryPortraitFullscreen() {
+  if (inFullscreen()) return;
+  var req = container.requestFullscreen || container.webkitRequestFullscreen;
+  if (!req) return;
+  try {
+    var p = req.call(container, { navigationUI: 'hide' });
+    if (p && p.then) {
+      p.then(function () {
+        try {
+          var o = window.screen && window.screen.orientation;
+          if (o && o.lock) {
+            var lp = o.lock('portrait');
+            if (lp && lp['catch']) lp['catch'](function () {});
+          }
+        } catch (e) {}
+      })['catch'](function () {});
+    }
+  } catch (e) {}
+}
+function updatePortraitGate() {
+  if (!portraitGateEl) return;
+  var show = phoneLike() && viewW > viewH;
+  if (show) {
+    var upright = deviceUpright();
+    var note = upright
+      ? 'Tap to play upright, fullscreen.'
+      : 'Turn your phone upright to play.';
+    if (portraitGateNote && portraitGateNote.textContent !== note) portraitGateNote.textContent = note;
+    if (portraitGateBtn) portraitGateBtn.style.display = upright ? '' : 'none';
+    if (phase === 'playing') pauseGame();
+  }
+  portraitGateEl.style.display = show ? 'flex' : 'none';
+}
+window.addEventListener('orientationchange', updatePortraitGate);
+document.addEventListener('fullscreenchange', updatePortraitGate);
+document.addEventListener('webkitfullscreenchange', updatePortraitGate);
+try {
+  if (window.screen && window.screen.orientation && window.screen.orientation.addEventListener) {
+    window.screen.orientation.addEventListener('change', updatePortraitGate);
+  }
+} catch (e) {}
 
 // ---- input ----
 function primaryAction() {
@@ -1790,6 +1866,14 @@ function onPointerDown(event) {
   var target = event.target;
   if (target && target.closest && target.closest('[data-action]')) return;
   event.preventDefault();
+  if (portraitGateEl && portraitGateEl.style.display !== 'none') {
+    tryPortraitFullscreen();
+    return;
+  }
+  if (!gateTapped) {
+    gateTapped = true;
+    if (phoneLike() && !inFullscreen()) tryPortraitFullscreen();
+  }
   primaryAction();
 }
 function onTouchMove(event) { event.preventDefault(); }
@@ -1834,6 +1918,10 @@ bindButton(document.getElementById('bootRetryBtn'), function () {
   bootErrorEl.style.display = 'none';
   resize();
   resetWorld('ready');
+});
+bindButton(portraitGateBtn, function () {
+  tryPortraitFullscreen();
+  updatePortraitGate();
 });
 
 // ---- boot: composed ready frame, then the loop ----
