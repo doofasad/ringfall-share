@@ -1856,7 +1856,7 @@ function updatePortraitGate() {
     if (portraitGateNote && portraitGateNote.textContent !== note) portraitGateNote.textContent = note;
     if (portraitGateBtn) {
       if (portraitGateBtn.textContent !== label) portraitGateBtn.textContent = label;
-      portraitGateBtn.style.display = upright || !canFullscreen ? '' : 'none';
+      portraitGateBtn.style.display = '';
     }
     if (phase === 'playing') pauseGame();
   }
