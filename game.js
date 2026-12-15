@@ -40,8 +40,14 @@ var DEATH_REVEAL_MS = 380;
 // the lookahead — over 3x the 220ms flip (the old floor was 0.54s with a
 // 0.92 jitter dip, ~0.50s gate-to-gate and ~0.40s clear after a cluster).
 var MIN_GATE_INTERVAL = 0.88;
-// Score at which difficulty reaches its maximum (speed, density, shrink).
-var SCORE_FOR_MAX_DIFFICULTY = 9000;
+// A graze only counts when the near miss happens around a lane change: within
+// this many seconds either side of a flip. Skimming a rock while staying on
+// the same ring is not a graze, however close it looks.
+var GRAZE_FLIP_WINDOW = 0.15;
+// Seconds of play at which difficulty reaches its maximum (speed, density,
+// shrink). The ramp is a clock, not a score: gathering debris never speeds the
+// ring up, so the score cannot drag the difficulty along with it.
+var RAMP_SECONDS = 44;
 var SAVE_KEY = 'ringfall-save-v1';
 
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
@@ -50,17 +56,22 @@ function smoothstep(t) { var x = clamp(t, 0, 1); return x * x * (3 - 2 * x); }
 function formatCount(n) { return Number(n || 0).toLocaleString('en-US'); }
 
 // ---- persisted save (localStorage; falls back to memory if unavailable) ----
-var memorySave = { bestScore: 0, lastScore: 0, bestStreak: 0, runsPlayed: 0, muted: false };
+var SAVE_VERSION = 2;
+var memorySave = { scoreVersion: SAVE_VERSION, bestScore: 0, lastScore: 0, bestStreak: 0, runsPlayed: 0, muted: false };
 function loadSave() {
   try {
     var raw = window.localStorage.getItem(SAVE_KEY);
     if (raw) {
       var parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        // Scores from the time-and-multiplier build are not comparable with a
+        // debris count, so an old save keeps only its preferences.
+        var sameScores = Number(parsed.scoreVersion) === SAVE_VERSION;
         memorySave = {
-          bestScore: Number(parsed.bestScore) || 0,
-          lastScore: Number(parsed.lastScore) || 0,
-          bestStreak: Number(parsed.bestStreak) || 0,
+          scoreVersion: SAVE_VERSION,
+          bestScore: sameScores ? (Number(parsed.bestScore) || 0) : 0,
+          lastScore: sameScores ? (Number(parsed.lastScore) || 0) : 0,
+          bestStreak: sameScores ? (Number(parsed.bestStreak) || 0) : 0,
           runsPlayed: Number(parsed.runsPlayed) || 0,
           muted: !!parsed.muted
         };
@@ -249,18 +260,20 @@ var readySpin = 0;
 var moonMean = Math.PI;
 
 var runTime = 0;
-var scoreFloat = 0;
+// The score is the count of debris collected, so it is a plain integer.
+var salvageCount = 0;
 var streak = 0;
 var streakTimer = 0;
 var maxStreak = 0;
 var grazes = 0;
+var lastFlipAt = -999;
+var lastFlipDur = 0;
 
 var shards = [];
 var orbs = [];
 var particles = [];
 var debris = [];
 var wreckChunks = [];
-var wreckSalvage = [];
 var floaters = [];
 
 var nextGateAngle = 0;
@@ -276,7 +289,7 @@ var audio = null;
 
 function bestScore() { return memorySave.bestScore; }
 // One scale authority for the whole playfield: the smaller side of the window,
-// so the rings always fit, capped so the outer ring never exceeds 70% of the
+// so the rings always fit, capped so the outer ring never exceeds 80% of the
 // window height. Without the cap a wide or short window swells the rings until
 // they read as a diagram; with it the phone is untouched (the cap never binds
 // in portrait) and every other aspect ratio keeps the same picture, smaller.
@@ -289,7 +302,7 @@ function centre() {
   var capped = unit() < fieldBase() - 0.5;
   return { x: viewW / 2, y: viewH * (capped ? 0.5 : 0.54) };
 }
-function shrinkScale() { return 1 - Math.min(0.16, (scoreFloat / SCORE_FOR_MAX_DIFFICULTY) * 0.16); }
+function shrinkScale() { return 1 - Math.min(0.16, difficulty() * 0.16); }
 function innerRadius() { return unit() * 0.295 * shrinkScale(); }
 function outerRadius() { return unit() * 0.415 * shrinkScale(); }
 function probeRadius() { return Math.max(9, unit() * 0.032); }
@@ -299,17 +312,17 @@ function posAt(angle, frac) {
   return { x: c.x + Math.cos(angle) * r, y: c.y + Math.sin(angle) * r };
 }
 function ringPos(angle, ring) { return posAt(angle, ring); }
-// Difficulty is earned by score, never by the clock: holding a low
-// streak keeps a careful run gentle, while orb/graze-heavy play (higher
-// multiplier, faster scoring) climbs the ramp sooner.
-function difficulty() { return clamp(scoreFloat / SCORE_FOR_MAX_DIFFICULTY, 0, 1); }
+// Difficulty is a pure clock: the ring speeds up on elapsed play, never on the
+// score, so a player who gathers a lot of debris does not accelerate the ramp.
+function difficulty() { return clamp(runTime / RAMP_SECONDS, 0, 1); }
 function angularSpeed() { return START_SPEED + (MAX_SPEED - START_SPEED) * difficulty(); }
 function gateInterval() { return Math.max(MIN_GATE_INTERVAL, 1.20 - difficulty() * 0.30); }
-function multiplier() { return 1 + Math.min(4, Math.floor(streak / 3)); }
 function objectCount() {
-  if (scoreFloat < 800) return 1;
-  if (scoreFloat < 2000) return Math.random() < 0.75 ? 1 : 2;
-  if (scoreFloat < 3200) {
+  // thresholds are the old score cuts (800/2000/3200 of 9000) as difficulty
+  var d = difficulty();
+  if (d < 0.089) return 1;
+  if (d < 0.222) return Math.random() < 0.75 ? 1 : 2;
+  if (d < 0.356) {
     var r1 = Math.random();
     if (r1 < 0.45) return 1;
     if (r1 < 0.85) return 2;
@@ -488,12 +501,9 @@ function updateDebris(dt) {
 }
 
 // ---- wreckage ------------------------------------------------------------
-// A crash cuts the ship into four chunks that fly apart for a beat. Two of
-// them stay behind as salvage on the orbit where it died, collectible exactly
-// like the found debris. Capped, so the field remembers the last few attempts
-// and not every one. Session only: nothing here touches storage.
-var WRECK_CAP = 8;
-var WRECK_FADE = 1.5;
+// A crash cuts the ship into four chunks that fly apart and fade. It is the
+// death animation only: nothing from your hull stays on the rings afterwards,
+// so the debris you find is the only thing to collect.
 function shipChunkRect(index) {
   return { x: (index % 2) * 0.5, y: ((index / 2) | 0) * 0.5, w: 0.5, h: 0.5 };
 }
@@ -522,7 +532,7 @@ function drawShipChunk(variant, index, cx, cy, size, rot, alpha) {
   ctx.restore();
   return true;
 }
-function spawnWreck(x, y, angle, ringFracAtDeath) {
+function spawnWreck(x, y) {
   var base = Math.atan2(y - centre().y, x - centre().x);
   for (var i = 0; i < 4; i += 1) {
     var a = base + (i - 1.5) * 0.52;
@@ -538,21 +548,6 @@ function spawnWreck(x, y, angle, ringFracAtDeath) {
       variant: shipVariant
     });
   }
-  // nose and tail survive as salvage, sitting where the ship came apart
-  var keep = [0, 3];
-  var ring = ringFracAtDeath < 0.5 ? 0 : 1;
-  for (var k = 0; k < keep.length; k += 1) {
-    wreckSalvage.push({
-      angle: angle + (k === 0 ? -0.16 : 0.16),
-      ring: ring,
-      index: keep[k],
-      variant: shipVariant,
-      seed: Math.random() * TAU,
-      // slow, one direction per piece, like the found debris
-      drift: (Math.random() < 0.5 ? -1 : 1) * (0.00016 + Math.random() * 0.00012),
-      fade: 1
-    });
-  }
 }
 function updateWreck(dt) {
   var drag = Math.max(0, 1 - 1.5 * dt);
@@ -565,21 +560,13 @@ function updateWreck(dt) {
     c.rot += c.vr * dt;
   });
   wreckChunks = wreckChunks.filter(function (c) { return c.life > 0; });
-  // over the cap the oldest pieces fade out rather than vanish
-  var over = wreckSalvage.length - WRECK_CAP;
-  wreckSalvage.forEach(function (w, i) {
-    if (i < over) w.fade = Math.max(0, w.fade - dt / WRECK_FADE);
-    else if (w.fade < 1) w.fade = Math.min(1, w.fade + dt / WRECK_FADE);
-  });
-  wreckSalvage = wreckSalvage.filter(function (w) { return w.fade > 0; });
 }
 
 // ---- HUD / overlays (DOM) ----
 var lastPunchScore = 0;
 function pushHud(force) {
-  var score = Math.floor(scoreFloat);
-  var mult = multiplier();
-  var key = score + '|' + mult + '|' + streak + '|' + grazes + '|' + bestScore();
+  var score = salvageCount;
+  var key = score + '|' + streak + '|' + grazes + '|' + bestScore();
   if (force || key !== lastHudKey) {
     lastHudKey = key;
     if (score > lastPunchScore) {
@@ -591,7 +578,6 @@ function pushHud(force) {
     hudScoreEl.textContent = formatCount(score);
     var bestShown = Math.max(bestScore(), score);
     var html = 'BEST ' + formatCount(bestShown);
-    if (mult > 1) html += '  ·  <span class="mult">×' + mult + '</span>';
     if (streak > 0) html += ' · STREAK ' + streak;
     if (grazes > 0) html += ' · GRAZES ' + grazes;
     hudSubEl.innerHTML = html;
@@ -617,8 +603,8 @@ function setPhaseUi(next) {
   pauseBtn.setAttribute('aria-label', next === 'paused' ? 'Resume game' : 'Pause game');
   restartBtn.style.display = 'none';
   if (next === 'paused') {
-    pausedScoreEl.textContent = 'SCORE ' + formatCount(Math.floor(scoreFloat));
-    pausedBestEl.textContent = 'BEST ' + formatCount(Math.max(bestScore(), Math.floor(scoreFloat)));
+    pausedScoreEl.textContent = 'SCORE ' + formatCount(salvageCount);
+    pausedBestEl.textContent = 'BEST ' + formatCount(Math.max(bestScore(), salvageCount));
   }
   if (next === 'lost' && finalStats) {
     lostScoreEl.textContent = 'SCORE ' + formatCount(finalStats.score);
@@ -690,11 +676,13 @@ function resetWorld(toPhase) {
   probeAlive = true;
   readySpin = 0;
   runTime = 0;
-  scoreFloat = 0;
+  salvageCount = 0;
   streak = 0;
   streakTimer = 0;
   maxStreak = 0;
   grazes = 0;
+  lastFlipAt = -999;
+  lastFlipDur = 0;
   shards = [];
   orbs = [];
   particles = [];
@@ -733,6 +721,8 @@ function restartRun() {
 function flip() {
   if (phase !== 'playing') return;
   ensureAudio();
+  lastFlipAt = runTime;
+  lastFlipDur = Math.max(0.08, FLIP_TIME * Math.abs(flipTo - flipFrom));
   var target = ringTarget === 0 ? 1 : 0;
   ringTarget = target;
   flipFrom = ringFrac;
@@ -748,12 +738,12 @@ function endGame() {
   phase = 'lost';
   crashAt = performance.now();
   probeAlive = false;
-  var finalScore = Math.floor(scoreFloat);
+  var finalScore = salvageCount;
   var p = posAt(probeAngle, ringFrac);
   burst(p.x, p.y, '#ffb35c', 26, 190, 0.7, 4);
   burst(p.x, p.y, '#ffffff', 12, 120, 0.5, 3);
   spawnDebris(p.x, p.y);
-  spawnWreck(p.x, p.y, probeAngle, ringFrac);
+  spawnWreck(p.x, p.y);
   addFloater(p.x, p.y - Math.max(58, unit() * 0.075), 'CRASHED', '#ffb35c');
   sfxCrash();
   shakeT = 0.42;
@@ -830,7 +820,6 @@ function update(dt) {
     if (streakTimer <= 0) streak = 0;
   }
   spawnGatesAhead();
-  scoreFloat += dt * 10 * multiplier();
 
   var u = unit();
   var probeP = posAt(probeAngle, ringFrac);
@@ -849,29 +838,9 @@ function update(dt) {
       streak += 1;
       maxStreak = Math.max(maxStreak, streak);
       streakTimer = 3.5;
-      var pts = 25 * multiplier();
-      scoreFloat += pts;
-      addFloater(op.x, op.y - Math.max(38, unit() * 0.046), '+' + pts, '#7df0d4');
+      salvageCount += 1;
+      addFloater(op.x, op.y - Math.max(38, unit() * 0.046), '+1', '#7df0d4');
       burst(op.x, op.y, '#7df0d4', 12, 120, 0.45, 3.5);
-      sfxOrb(streak);
-    }
-  }
-
-  for (var wsi = 0; wsi < wreckSalvage.length; wsi += 1) {
-    var wrk = wreckSalvage[wsi];
-    if (wrk.fade <= 0) continue;
-    var wp = ringPos(wrk.angle, wrk.ring);
-    var wdx = wp.x - probeP.x;
-    var wdy = wp.y - probeP.y;
-    if (Math.sqrt(wdx * wdx + wdy * wdy) < collectDist) {
-      wrk.fade = 0;
-      streak += 1;
-      maxStreak = Math.max(maxStreak, streak);
-      streakTimer = 3.5;
-      var wpts = 25 * multiplier();
-      scoreFloat += wpts;
-      addFloater(wp.x, wp.y - Math.max(38, unit() * 0.046), '+' + wpts, '#7df0d4');
-      burst(wp.x, wp.y, '#7df0d4', 12, 120, 0.45, 3.5);
       sfxOrb(streak);
     }
   }
@@ -886,16 +855,18 @@ function update(dt) {
     var collideDist = pRadius * 0.90 + sizePx * 0.60;
     if (dist < collideDist) { endGame(); return; }
     var behind = probeAngle - shard.angle;
-    if (dist < collideDist + grazeBand && behind > -0.15) { shard.close = true; }
-    if (shard.close && !shard.awarded && behind > 0.08) {
+    if (dist < collideDist + grazeBand && behind > -0.15 && !shard.close) {
+      shard.close = true;
+      shard.closeAt = runTime;
+    }
+    var flipGap = shard.closeAt - lastFlipAt;
+    if (shard.close && !shard.awarded && behind > 0.08 && flipGap >= -GRAZE_FLIP_WINDOW && flipGap <= lastFlipDur + GRAZE_FLIP_WINDOW) {
       shard.awarded = true;
       grazes += 1;
       streak += 1;
       maxStreak = Math.max(maxStreak, streak);
       streakTimer = 3.5;
-      var gpts = 50 * multiplier();
-      scoreFloat += gpts;
-      addFloater(sp.x, sp.y - Math.max(48, unit() * 0.058), 'GRAZE +' + gpts, '#ffd166');
+      addFloater(sp.x, sp.y - Math.max(48, unit() * 0.058), 'GRAZE', '#ffd166');
       burst(sp.x, sp.y, '#ffd166', 8, 100, 0.4, 3);
       sfxGraze();
     }
@@ -912,6 +883,12 @@ function update(dt) {
 // ---- rendering (all shapes drawn in code; no images) ----
 // The engine trail: short, bright, and the only one in the frame, so the eye
 // finds the player before it parses a silhouette.
+// one slow breath plus a little flutter, so the exhaust pulses instead of
+// burning at a constant length
+function thrusterPulse(t) {
+  if (phase === 'paused') return 0.9;
+  return 0.86 + 0.24 * Math.sin(t / 170) + 0.05 * Math.sin(t / 41);
+}
 function drawEngineTrail(p, tx, ty, pr, flicker, now) {
   var nx = -ty;
   var ny = tx;
@@ -1557,28 +1534,6 @@ function render() {
     ctx.restore();
   }
 
-  // salvage left by crashed ships: the same cyan glow as the found debris, so
-  // a piece of your own hull reads as something to collect, never as a rock
-  for (var wri = 0; wri < wreckSalvage.length; wri += 1) {
-    var wrec = wreckSalvage[wri];
-    if (wrec.fade <= 0) continue;
-    var wpos = ringPos(wrec.angle + attractSpin, wrec.ring);
-    ctx.save();
-    ctx.globalAlpha = wrec.fade;
-    var wGlowR = orbR * 2.9;
-    var wGlow = ctx.createRadialGradient(wpos.x, wpos.y, 0, wpos.x, wpos.y, wGlowR);
-    wGlow.addColorStop(0, 'rgba(120, 238, 252, 0.42)');
-    wGlow.addColorStop(0.45, 'rgba(94, 234, 212, 0.18)');
-    wGlow.addColorStop(1, 'rgba(94, 234, 212, 0)');
-    ctx.beginPath();
-    ctx.arc(wpos.x, wpos.y, wGlowR, 0, TAU);
-    ctx.fillStyle = wGlow;
-    ctx.fill();
-    var wSpin = wrec.seed + (phase === 'paused' ? 0 : wrec.drift * now);
-    drawShipChunk(wrec.variant, wrec.index, wpos.x, wpos.y, orbR * 3.0, wSpin, 0.95);
-    ctx.restore();
-  }
-
   // asteroid rocks (hazard), irregular and tumbling
   for (var rki = 0; rki < shards.length; rki += 1) {
     var shard = shards[rki];
@@ -1735,10 +1690,10 @@ function render() {
   }
 
   // fusion plasma exhaust trail along its ring (also visible in the ready
-  // frame); it strengthens as streak/multiplier grows
+  // frame); it strengthens as the pickup streak grows
   if (probeAlive) {
     var tr = lerp(innerRadius(), outerRadius(), ringFrac);
-    var trailBoost = 1 + Math.min(0.85, streak * 0.07 + (multiplier() - 1) * 0.16);
+    var trailBoost = 1 + Math.min(0.85, streak * 0.09);
     ctx.save();
     for (var ti = 9; ti >= 1; ti -= 1) {
       var ta = probeAngle + attractSpin - ti * 0.11;
@@ -1811,17 +1766,23 @@ function render() {
     if (shipReady(shipVariant)) {
       // the art points up, so rotate(dispA + PI) sends the image's up axis
       // along travel; every hull is padded square, so one size fits all three
-      var sFlick = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
-      drawEngineTrail(sp2, tx, ty, pr, sFlick, now);
+      drawEngineTrail(sp2, tx, ty, pr, thrusterPulse(now), now);
+      // cosmetic motion only: a bank into a lane change, a soft float on the
+      // ring, and the pulsing exhaust above. The drawn size stays pr * 2.9 and
+      // the bank only ever squashes the hull, so the silhouette never grows.
+      var bankDir = flipTo > flipFrom ? 1 : -1;
+      var bank = flipT < 1 ? Math.sin(Math.PI * flipT) * bankDir : 0;
+      var bob = phase === 'paused' ? 0 : Math.sin(now / 640 + 0.6) * pr * 0.05;
       ctx.save();
-      ctx.translate(sp2.x, sp2.y);
-      ctx.rotate(dispA + Math.PI);
+      ctx.translate(sp2.x + rx * bob, sp2.y + ry * bob);
+      ctx.rotate(dispA + Math.PI + bank * 0.18);
+      ctx.scale(1 - 0.10 * Math.abs(bank), 1);
       drawSprite(shipKey(shipVariant), 0, 0, pr * 2.9, 'height');
       ctx.restore();
     } else if (spriteReady('ship')) {
       // the art points up, so the sprite needs a quarter turn on top of the
       // tangent: rotate(dispA + PI) sends the image's up axis along travel
-      var sFlicker = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
+      var sFlicker = thrusterPulse(now);
       var sTail = at(-pr * 1.05, 0);
       var sTip = at(-pr * (1.05 + 0.75 * sFlicker), 0);
       var sL = at(-pr * 1.05, pr * 0.34);

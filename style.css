@@ -45,7 +45,6 @@ body { -webkit-tap-highlight-color: transparent; }
   text-shadow: 0 0 18px rgba(80, 200, 255, 0.55), 0 0 42px rgba(192, 38, 211, 0.25);
 }
 .hud-sub { margin-top: 2px; font-size: 12px; letter-spacing: 0.08em; color: rgba(210, 235, 255, 0.78); font-variant-numeric: tabular-nums; }
-.hud-sub .mult { color: #7df0d4; font-weight: 700; }
 .hud-controls { display: flex; gap: 8px; pointer-events: auto; }
 .hud-button {
   min-width: 44px; min-height: 44px; padding: 0 14px; border-radius: 999px;
