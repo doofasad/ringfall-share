@@ -1240,29 +1240,28 @@ function render() {
   drawRingTrack(outerRadius(), ringTarget === 1);
 
   // planet core: glossy swirled candy-style sphere, soft terminator and rim.
-  // Close moon: tilted elliptical orbit hugging the planet rim (planet at the
-  // focus), inside the gameplay lanes; front half sweeps across the planet,
-  // far half passes behind it. No orbit line is drawn.
+  // Close moon: a circular orbit round the planet, seen at an inclination. Its
+  // radius is the planet radius plus the moon radius, so the orbit crosses the
+  // limb exactly at the nodes, and the nodes are also where the moon passes
+  // from behind to in front. At that instant the disc is tangent to the limb,
+  // so the depth switch shows nothing: nothing is hidden or revealed except by
+  // the planet's own disc. The near half crosses the face, the far half goes
+  // behind. No orbit line is drawn.
   var coreR = u * 0.155 * shrink;
-  var moonEcc = 0.38;
+  var moonR = Math.max(2.5, coreR * 0.135);
+  var moonA = coreR + moonR;
+  var moonIncCos = 0.55;
+  var moonNode = -0.32;
   var moonM = moonMean % TAU;
   if (moonM < 0) moonM += TAU;
-  var moonE = moonM;
-  for (var miter = 0; miter < 4; miter += 1) {
-    moonE -= (moonE - moonEcc * Math.sin(moonE) - moonM) / (1 - moonEcc * Math.cos(moonE));
-  }
-  var moonA = coreR * 1.08;
-  var moonB = moonA * Math.sqrt(1 - moonEcc * moonEcc);
-  var moonOrbX = moonA * (Math.cos(moonE) - moonEcc);
-  var moonOrbY = moonB * Math.sin(moonE);
-  var moonTilt = -0.32;
-  var moonProjY = moonOrbY * 0.58;
-  var moonDx = moonOrbX * Math.cos(moonTilt) - moonProjY * Math.sin(moonTilt);
-  var moonDy = moonOrbX * Math.sin(moonTilt) + moonProjY * Math.cos(moonTilt);
+  var moonOrbX = moonA * Math.cos(moonM);
+  var moonOrbY = moonA * Math.sin(moonM);
+  var moonProjY = moonOrbY * moonIncCos;
+  var moonDx = moonOrbX * Math.cos(moonNode) - moonProjY * Math.sin(moonNode);
+  var moonDy = moonOrbX * Math.sin(moonNode) + moonProjY * Math.cos(moonNode);
   var moonX = c.x + moonDx;
   var moonY = c.y + moonDy;
-
-  var moonR = Math.max(2.5, coreR * 0.135);
+  var moonFront = moonOrbY >= 0;
   function drawMoon() {
     var mr = moonR;
     var lx = LIGHT_X;
@@ -1324,10 +1323,9 @@ function render() {
     ctx.restore();
     ctx.restore();
   }
-  // The moon always draws before the planet, so the planet's own disc is what
-  // hides it. Both ends of the pass are then the same event: the disc sliding
-  // out from behind the limb, and back in behind it. No depth flip mid-face.
-  drawMoon();
+  // far half of the orbit goes behind the planet; the near half is drawn again
+  // over the planet once the disc is in place, so it crosses the face.
+  if (!moonFront) drawMoon();
 
   if (spriteReady('planet')) {
     // full-bleed disc: the image is its own bounding box, so it maps straight
@@ -1496,6 +1494,8 @@ function render() {
   ctx.lineCap = 'butt';
   ctx.restore();
   }
+
+  if (moonFront) drawMoon();
 
   // debris pickups (round = collect): salvage drifting on a fixed orbit line,
   // turning slowly in place. Cyan and steel only — orange stays the hazard
