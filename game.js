@@ -1018,7 +1018,7 @@ function drawRingTrack(radius, active) {
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(56, 189, 248, 0.13)' : 'rgba(96, 165, 250, 0.06)';
-  ctx.lineWidth = Math.max(6, u * 0.030);
+  ctx.lineWidth = Math.max(5, u * 0.0255);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius - Math.max(4, u * 0.022), 0, TAU);
@@ -1031,12 +1031,12 @@ function drawRingTrack(radius, active) {
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(110, 230, 255, 0.20)' : 'rgba(150, 200, 255, 0.10)';
-  ctx.lineWidth = Math.max(2, u * 0.0053);
+  ctx.lineWidth = Math.max(1.5, u * 0.0045);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(125, 230, 255, 0.85)' : 'rgba(165, 205, 255, 0.28)';
-  ctx.lineWidth = Math.max(2, u * 0.0053);
+  ctx.lineWidth = Math.max(1.5, u * 0.0045);
   ctx.setLineDash([Math.max(5, u * 0.02), Math.max(6, u * 0.024)]);
   ctx.lineDashOffset = dashOffset;
   if (active) { ctx.shadowColor = 'rgba(80, 200, 255, 0.7)'; ctx.shadowBlur = 10; }
@@ -1050,7 +1050,7 @@ function drawRingTrack(radius, active) {
     ctx.beginPath();
     ctx.arc(c.x, c.y, radius, start, start + 0.22);
     ctx.strokeStyle = active ? 'rgba(190, 242, 255, 0.95)' : 'rgba(147, 197, 253, 0.35)';
-    ctx.lineWidth = Math.max(2, u * 0.0073);
+    ctx.lineWidth = Math.max(1.5, u * 0.0062);
     ctx.lineCap = 'round';
     if (active) { ctx.shadowColor = 'rgba(80, 200, 255, 0.8)'; ctx.shadowBlur = 8; }
     ctx.stroke();
@@ -1112,16 +1112,19 @@ function render() {
   ctx.restore();
 
   ctx.save();
-  function distantPlanet(px, py, pr2, ringed) {
+  function distantPlanet(px, py, pr2, ringed, spin) {
     ctx.save();
     ctx.translate(px, py);
-    ctx.rotate(-0.32);
     if (ringed) {
+      // the ring plane precesses very slowly; the light on the body does not
+      ctx.save();
+      ctx.rotate(-0.32 + 0.07 * Math.sin(spin * 0.07));
       ctx.beginPath();
       ctx.ellipse(0, 0, pr2 * 2.1, pr2 * 0.55, 0, 0, TAU);
       ctx.strokeStyle = 'rgba(254, 215, 170, 0.35)';
       ctx.lineWidth = Math.max(1.5, pr2 * 0.22);
       ctx.stroke();
+      ctx.restore();
     }
     var dg = ctx.createRadialGradient(-pr2 * 0.35, -pr2 * 0.35, pr2 * 0.1, 0, 0, pr2 * 1.05);
     dg.addColorStop(0, '#fde68a');
@@ -1133,13 +1136,24 @@ function render() {
     ctx.globalAlpha = 0.85;
     ctx.fill();
     ctx.globalAlpha = 1;
+    // surface markings travel around the disc, so the body visibly turns. They
+    // are clipped to the disc and stay a third darker than the body at most:
+    // this is a distant planet, it should not pull the eye off the rings.
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(pr2 * 0.3, pr2 * 0.25, pr2 * 0.55, 0, TAU);
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.30)';
-    ctx.fill();
+    ctx.arc(0, 0, pr2 * 0.97, 0, TAU);
+    ctx.clip();
+    for (var bnd = 0; bnd < 2; bnd += 1) {
+      var ba = spin * 0.11 + bnd * Math.PI;
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(ba) * pr2 * 0.40, Math.sin(ba) * pr2 * 0.20, pr2 * 0.50, pr2 * 0.28, 0, 0, TAU);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.24)';
+      ctx.fill();
+    }
+    ctx.restore();
     ctx.restore();
   }
-  distantPlanet(viewW * (0.10 + 0.035 * Math.sin(visualTime * 0.042)), viewH * (0.15 + 0.025 * Math.cos(visualTime * 0.033)), u * 0.045, true);
+  distantPlanet(viewW * (0.10 + 0.030 * Math.sin(visualTime * 0.050)), viewH * (0.15 + 0.022 * Math.cos(visualTime * 0.043)), u * 0.045, true, visualTime);
   if (phase !== 'paused') {
     var shootCycle = Math.floor(now / 9000);
     var shootT = (now % 9000) / 9000;
@@ -1247,7 +1261,7 @@ function render() {
   var moonDy = moonOrbX * Math.sin(moonTilt) + moonProjY * Math.cos(moonTilt);
   var moonX = c.x + moonDx;
   var moonY = c.y + moonDy;
-  var moonFront = moonOrbY >= 0;
+
   var moonR = Math.max(2.5, coreR * 0.135);
   function drawMoon() {
     var mr = moonR;
@@ -1310,7 +1324,10 @@ function render() {
     ctx.restore();
     ctx.restore();
   }
-  if (!moonFront) drawMoon();
+  // The moon always draws before the planet, so the planet's own disc is what
+  // hides it. Both ends of the pass are then the same event: the disc sliding
+  // out from behind the limb, and back in behind it. No depth flip mid-face.
+  drawMoon();
 
   if (spriteReady('planet')) {
     // full-bleed disc: the image is its own bounding box, so it maps straight
@@ -1479,8 +1496,6 @@ function render() {
   ctx.lineCap = 'butt';
   ctx.restore();
   }
-
-  if (moonFront) drawMoon();
 
   // debris pickups (round = collect): salvage drifting on a fixed orbit line,
   // turning slowly in place. Cyan and steel only — orange stays the hazard
