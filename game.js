@@ -531,7 +531,7 @@ function spawnWreck(x, y, angle, ringFracAtDeath) {
   var ring = ringFracAtDeath < 0.5 ? 0 : 1;
   for (var k = 0; k < keep.length; k += 1) {
     wreckSalvage.push({
-      angle: angle + (k === 0 ? -0.05 : 0.05),
+      angle: angle + (k === 0 ? -0.16 : 0.16),
       ring: ring,
       index: keep[k],
       variant: shipVariant,
