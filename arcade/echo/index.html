@@ -97,6 +97,7 @@ var S={
   hunter:{x:0,y:0,tx:0,ty:0,cx:0,cy:0,alert:0,lit:0,pcx:-1,pcy:-1},
   charges:3, chargeT:0, pings:[], litT:0, t:0, shake:0,
   walk:[], trail:[], pingCount:0, idleT:0,
+  stick:{on:false,x:0,y:0,dx:0,dy:0,mag:0,kx:0,ky:0},
   tut:{active:false,step:1,idle:0,px0:0,py0:0,p0:0,hx0:0,hy0:0}
 };
 
@@ -144,6 +145,26 @@ function buildMaze(level){
     else if(o[2]==='w'){ a.w=0; b.e=0; }
     else { a.e=0; b.w=0; }
     b.v=1; stack.push([o[0],o[1]]);
+  }
+  // level 1 is kind to a first-timer: knock out most dead ends
+  if(level<=1){
+    for(var by=0;by<H;by++) for(var bx=0;bx<W;bx++){
+      var dc=cells[idx(bx,by)], walls=(dc.n?1:0)+(dc.e?1:0)+(dc.s?1:0)+(dc.w?1:0);
+      if(walls<3) continue;
+      if(Math.random()<0.30) continue;
+      var opts2=[];
+      if(dc.n&&by>0) opts2.push([bx,by-1,'n']);
+      if(dc.s&&by<H-1) opts2.push([bx,by+1,'s']);
+      if(dc.w&&bx>0) opts2.push([bx-1,by,'w']);
+      if(dc.e&&bx<W-1) opts2.push([bx+1,by,'e']);
+      if(!opts2.length) continue;
+      var oo=opts2[(Math.random()*opts2.length)|0];
+      var nb2=cells[idx(oo[0],oo[1])];
+      if(oo[2]==='n'){ dc.n=0; nb2.s=0; }
+      else if(oo[2]==='s'){ dc.s=0; nb2.n=0; }
+      else if(oo[2]==='w'){ dc.w=0; nb2.e=0; }
+      else { dc.e=0; nb2.w=0; }
+    }
   }
   S.cells=cells;
 
@@ -387,30 +408,6 @@ function openNeighbors(x,y){
   if(!c.e && x<W-1) out.push([x+1,y]);
   return out;
 }
-function bfsPath(fx,fy,tx,ty){
-  if(fx===tx&&fy===ty) return [];
-  var prev=new Array(W*H).fill(-1), seen=new Array(W*H).fill(false);
-  var si=idx(fx,fy), ti=idx(tx,ty);
-  var q=[si], found=false; seen[si]=true;
-  while(q.length){
-    var cur=q.shift(), cx=cur%W, cy=(cur/W)|0;
-    var nb=openNeighbors(cx,cy);
-    for(var i=0;i<nb.length;i++){
-      var ni=idx(nb[i][0],nb[i][1]);
-      if(seen[ni]) continue;
-      seen[ni]=true; prev[ni]=cur;
-      if(ni===ti){ found=true; break; }
-      q.push(ni);
-    }
-    if(found) break;
-  }
-  if(!found) return [];
-  var out=[], step=ti;
-  while(step!==si && step!==-1){ out.push([step%W,(step/W)|0]); step=prev[step]; }
-  out.reverse();
-  return out;
-}
-
 function bfsStep(fx,fy,tx,ty){
   var prev=new Array(W*H).fill(-1), seen=new Array(W*H).fill(false);
   var si=idx(fx,fy), ti=idx(tx,ty);
@@ -469,24 +466,6 @@ var pointerSeen=false;
 function toCell(clientX,clientY){
   return {x:(clientX-ox)/cell, y:(clientY-oy)/cell};
 }
-function steerTo(clientX,clientY){
-  if(S.state!=='play') return;
-  var c=toCell(clientX,clientY);
-  var tx=Math.max(0,Math.min(W-1,Math.floor(c.x)));
-  var ty=Math.max(0,Math.min(H-1,Math.floor(c.y)));
-  var fx=Math.max(0,Math.min(W-1,Math.floor(S.px)));
-  var fy=Math.max(0,Math.min(H-1,Math.floor(S.py)));
-  if(tx===fx&&ty===fy){ S.walk=[]; return; }
-  var path=bfsPath(fx,fy,tx,ty);
-  if(path.length) S.walk=path;
-}
-function stepCell(dx,dy){
-  var fx=Math.max(0,Math.min(W-1,Math.floor(S.px)));
-  var fy=Math.max(0,Math.min(H-1,Math.floor(S.py)));
-  var tx=Math.max(0,Math.min(W-1,fx+dx)), ty=Math.max(0,Math.min(H-1,fy+dy));
-  var path=bfsPath(fx,fy,tx,ty);
-  if(path.length) S.walk=path;
-}
 function onDown(e){
   if(e.cancelable) e.preventDefault();
   audio();
@@ -494,17 +473,28 @@ function onDown(e){
   if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
   ptr.down=true; ptr.x=e.clientX; ptr.y=e.clientY;
   ptr.sx=e.clientX; ptr.sy=e.clientY; ptr.t0=performance.now(); ptr.moved=false;
+  S.stick.on=false; S.stick.mag=0; S.stick.kx=0; S.stick.ky=0;
   try{ if(e.target && e.target.setPointerCapture && e.pointerId!==undefined) e.target.setPointerCapture(e.pointerId); }catch(err){}
 }
 function onMove(e){
   if(!ptr.down) return;
   ptr.x=e.clientX; ptr.y=e.clientY;
-  if(!ptr.moved && Math.hypot(ptr.x-ptr.sx,ptr.y-ptr.sy)>8) ptr.moved=true;
-  if(ptr.moved) steerTo(ptr.x,ptr.y);
+  var dx=ptr.x-ptr.sx, dy=ptr.y-ptr.sy, d=Math.hypot(dx,dy);
+  if(!ptr.moved && d>8){
+    ptr.moved=true;
+    S.stick.on=true; S.stick.x=ptr.sx; S.stick.y=ptr.sy;
+  }
+  if(S.stick.on){
+    var maxR=46, k=Math.min(1,d/maxR);
+    S.stick.mag=k;
+    if(d>0){ S.stick.dx=dx/d; S.stick.dy=dy/d; }
+    S.stick.kx=S.stick.dx*maxR*k; S.stick.ky=S.stick.dy*maxR*k;
+  }
 }
 function onUp(e){
   if(!ptr.down) return;
   ptr.down=false;
+  S.stick.on=false; S.stick.mag=0; S.stick.kx=0; S.stick.ky=0;
   S.walk=[];
   var held=performance.now()-ptr.t0;
   if(!ptr.moved && held<320) ping();
@@ -542,36 +532,22 @@ window.addEventListener('keydown',function(e){
     else if(S.state==='over'){ elOver.classList.add('hide'); newRun(); }
     else ping();
   }
-  if(S.state==='play'){
-    if(k==='arrowleft'||k==='a') stepCell(-1,0);
-    if(k==='arrowright'||k==='d') stepCell(1,0);
-    if(k==='arrowup'||k==='w') stepCell(0,-1);
-    if(k==='arrowdown'||k==='s') stepCell(0,1);
-    if(k==='p') ping();
-  }
+  if(S.state==='play' && k==='p') ping();
 });
 
 /* ---------- update ---------- */
 function updateWalk(dt){
-  if(!ptr.down){                       // no finger, no movement: he stops where he is
-    S.walk=[];
+  var st=S.stick;
+  if(!st.on || st.mag<0.16 || S.state!=='play'){
     if(S.trail.length) S.trail.shift();
     S.idleT=(S.idleT||0)+dt;
     return;
   }
   S.idleT=0;
-  var sp=3.5, remain=sp*dt, moved=false, guard=0;
-  while(remain>0 && S.walk.length && guard<10){
-    guard++;
-    var n=S.walk[0];
-    var tx=n[0]+0.5, ty=n[1]+0.5;
-    var dx=tx-S.px, dy=ty-S.py, d=Math.hypot(dx,dy);
-    if(d<=remain){ S.px=tx; S.py=ty; remain-=d; S.walk.shift(); moved=true; }
-    else if(d>0){ S.px+=dx/d*remain; S.py+=dy/d*remain; remain=0; moved=true; }
-    else { S.walk.shift(); }
-  }
-  if(moved){ S.trail.push({x:S.px,y:S.py}); if(S.trail.length>28) S.trail.shift(); }
-  else if(S.trail.length) S.trail.shift();
+  var sp=3.5*(0.35+0.65*st.mag);
+  collideMove(st.dx*sp*dt, st.dy*sp*dt);
+  S.trail.push({x:S.px,y:S.py});
+  if(S.trail.length>28) S.trail.shift();
 }
 
 function update(dt){
@@ -734,22 +710,40 @@ function draw(){
   }
 
   // player
-  var px=S.px*cell, py=S.py*cell, pr=cell*0.2;
-  var pg2=ctx.createRadialGradient(px,py,0,px,py,cell*0.7);
-  pg2.addColorStop(0,'rgba(190,250,255,0.95)');
-  pg2.addColorStop(0.3,'rgba(110,230,255,0.55)');
+  var px=S.px*cell, py=S.py*cell, pr=cell*0.26;
+  var pg2=ctx.createRadialGradient(px,py,0,px,py,cell*0.95);
+  pg2.addColorStop(0,'rgba(210,255,255,1)');
+  pg2.addColorStop(0.26,'rgba(120,235,255,0.62)');
   pg2.addColorStop(1,'rgba(60,160,220,0)');
   ctx.fillStyle=pg2;
-  ctx.beginPath(); ctx.arc(px,py,cell*0.7,0,TAU); ctx.fill();
-  ctx.fillStyle='#eafcff';
-  ctx.beginPath(); ctx.arc(px,py,pr*0.62,0,TAU); ctx.fill();
-  // faint ring of light so the player is always findable
-  var ringA=0.24+0.12*Math.sin(S.t*3.2);
-  ctx.strokeStyle='rgba(160,245,255,'+ringA+')';
-  ctx.lineWidth=1.6;
-  ctx.beginPath(); ctx.arc(px,py,cell*0.34,0,TAU); ctx.stroke();
+  ctx.beginPath(); ctx.arc(px,py,cell*0.95,0,TAU); ctx.fill();
+  ctx.fillStyle='#f2feff';
+  ctx.beginPath(); ctx.arc(px,py,pr*0.80,0,TAU); ctx.fill();
+  var ringA=0.34+0.14*Math.sin(S.t*3.2);
+  ctx.strokeStyle='rgba(180,250,255,'+ringA+')';
+  ctx.lineWidth=1.8;
+  ctx.beginPath(); ctx.arc(px,py,cell*0.40,0,TAU); ctx.stroke();
   ctx.globalCompositeOperation='source-over';
   ctx.restore();
+
+  // thumb stick, where the thumb landed
+  if(S.stick.on){
+    var sx0=ox+S.stick.x, sy0=oy+S.stick.y;
+    ctx.strokeStyle='rgba(150,225,245,0.30)';
+    ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(sx0,sy0,46,0,TAU); ctx.stroke();
+    ctx.fillStyle='rgba(90,150,175,0.10)';
+    ctx.beginPath(); ctx.arc(sx0,sy0,46,0,TAU); ctx.fill();
+    var kx=sx0+S.stick.kx, ky=sy0+S.stick.ky;
+    var kg=ctx.createRadialGradient(kx,ky,0,kx,ky,22);
+    kg.addColorStop(0,'rgba(220,255,255,0.95)');
+    kg.addColorStop(0.45,'rgba(120,225,250,0.55)');
+    kg.addColorStop(1,'rgba(80,190,230,0)');
+    ctx.fillStyle=kg;
+    ctx.beginPath(); ctx.arc(kx,ky,22,0,TAU); ctx.fill();
+    ctx.fillStyle='rgba(235,253,255,0.95)';
+    ctx.beginPath(); ctx.arc(kx,ky,13,0,TAU); ctx.fill();
+  }
 
   // chevron toward the exit, only when he has stood still a while
   if(S.state==='play' && S.idleT>2){
