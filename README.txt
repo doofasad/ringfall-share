@@ -1,7 +1,7 @@
 RINGFALL - CrazyGames build (Basic Launch, no portal SDK)
 
 FILES
-index.html, style.css, game.js, README.txt at the root, plus sprites/ (five
+index.html, style.css, game.js, README.txt at the root, plus sprites/ (fourteen
 WebP images) and fonts/ (the wordmark typeface). Open index.html to play; the whole
 folder is the build, so keep the subfolders next to it.
 
@@ -17,8 +17,9 @@ CONTROLS
 NOTES
 - This build loads no portal SDK and makes no network requests. Ads are
   not integrated. Sound is synthesised in-browser after the first tap.
-- Art: five WebP sprites in sprites/ (planet, rocket, meteor, cell, logo),
-  loaded once at start. Every sprite draw is guarded: if a file is missing
+- Art: fourteen WebP sprites in sprites/ (planet, rocket, meteor, logo, and
+  nine debris pickups), loaded once at start. Debris is composited additively
+  over the black of the delivered art, so it glows without a cutout pass. Every sprite draw is guarded: if a file is missing
   the game still boots and plays, drawing that element procedurally on
   canvas instead. Setting USE_SPRITES = false at the top of game.js reverts
   the whole build to procedural art.

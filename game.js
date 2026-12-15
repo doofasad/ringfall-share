@@ -138,6 +138,16 @@ var SPRITE_META = {
   rock: { x: 0.083, y: 0.083, w: 0.833, h: 0.833 },
   cell: { x: 0.104, y: 0.047, w: 0.792, h: 0.906 }
 };
+// ---- debris pickups -----------------------------------------------------
+// Salvage on the orbits. The delivered art is drawn on black, so it is
+// composited additively: black adds nothing and the cyan glow brightens.
+// Every file is pre-cropped to its content and padded square, so its meta
+// box is the whole image and each piece fills the same footprint.
+var DEBRIS_KEYS = ['ring', 'dish', 'cell', 'sensor', 'engine', 'tank', 'thruster', 'nozzle', 'solar'];
+DEBRIS_KEYS.forEach(function (key) {
+  SPRITE_FILES['debris_' + key] = 'sprites/debris-' + key + '.webp';
+  SPRITE_META['debris_' + key] = { x: 0, y: 0, w: 1, h: 1 };
+});
 var sprites = {};
 function loadSprites() {
   if (!USE_SPRITES) return;
@@ -493,7 +503,16 @@ function spawnGate(atAngle) {
   var baitOnBlocked = Math.random() < 0.68;
   var orbRing = baitOnBlocked ? blocked : (blocked === 0 ? 1 : 0);
   var orbAngle = orbRing === blocked ? atAngle - clusterWidth / 2 - 0.55 : atAngle - 0.22;
-  orbs.push({ angle: orbAngle, ring: orbRing, taken: false, seed: Math.random() * TAU });
+  orbs.push({
+    angle: orbAngle,
+    ring: orbRing,
+    taken: false,
+    seed: Math.random() * TAU,
+    // fixed at spawn so the piece never flickers mid-flight
+    variant: (Math.random() * DEBRIS_KEYS.length) | 0,
+    // slow, one direction per piece: salvage turning, never a tumbling rock
+    drift: (Math.random() < 0.5 ? -1 : 1) * (0.00026 + Math.random() * 0.00012)
+  });
 
   var spacing = angularSpeed() * gateInterval() * (1 + Math.random() * 0.12);
   nextGateAngle = atAngle + spacing;
@@ -1196,9 +1215,9 @@ function render() {
 
   if (moonFront) drawMoon();
 
-  // fusion fuel orbs (round = collect): bright blue-white plasma pellet,
-  // soft teal-violet halo, glossy sun-side highlight. Clean aneutronic
-  // fusion flavour only — no gauge, drain or fail state tied to them.
+  // debris pickups (round = collect): salvage drifting on a fixed orbit line,
+  // turning slowly in place. Cyan and steel only — orange stays the hazard
+  // colour — with a soft additive glow so a pickup never reads as a rock.
   var orbR = Math.max(8, u * 0.028);
   for (var obi = 0; obi < orbs.length; obi += 1) {
     var orb = orbs[obi];
@@ -1206,6 +1225,28 @@ function render() {
     var p = ringPos(orb.angle + attractSpin, orb.ring);
     var pulse = phase === 'paused' ? 1 : 1 + 0.07 * Math.sin(now / 650 + orb.seed * 3.1);
     var spin = orb.seed + (phase === 'paused' ? 0 : now / 700);
+    var debrisKey = 'debris_' + DEBRIS_KEYS[(orb.variant || 0) % DEBRIS_KEYS.length];
+    if (spriteReady(debrisKey)) {
+      var debrisH = orbR * 3.8;
+      var debrisSpin = orb.seed + (phase === 'paused' ? 0 : (orb.drift || 0) * now);
+      ctx.save();
+      // soft glow, faded to nothing at the rim: a flat disc reads as a puck
+      var debrisGlowR = orbR * 2.4 * pulse;
+      var debrisGlow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, debrisGlowR);
+      debrisGlow.addColorStop(0, 'rgba(103, 232, 249, 0.26)');
+      debrisGlow.addColorStop(0.45, 'rgba(94, 234, 212, 0.10)');
+      debrisGlow.addColorStop(1, 'rgba(94, 234, 212, 0)');
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, debrisGlowR, 0, TAU);
+      ctx.fillStyle = debrisGlow;
+      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(p.x, p.y);
+      ctx.rotate(debrisSpin);
+      drawSprite(debrisKey, 0, 0, debrisH, 'height');
+      ctx.restore();
+      continue;
+    }
     if (spriteReady('cell')) {
       var cellH = orbR * 3.1;
       ctx.save();
