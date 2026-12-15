@@ -146,7 +146,7 @@ function beep(f1,f2,dur,type,vol){
 }
 
 /* ---------- the enemy ship ---------- */
-function enemyLen(){ return Math.max(44,Math.min(56,unit*0.128)); }
+function enemyLen(){ return Math.max(44,Math.min(48,unit*0.116)); }
 function shotSpeed(pow){ return 120+780*pow; }
 function hullHL(L){ return L*0.50; }
 function hullHW(L){ return Math.max(10,L*0.40); }
@@ -196,7 +196,7 @@ function coverSpots(plan){
   var A=S.start, out=[], L=enemyLen();
   for(var i=0;i<S.planets.length;i++){
     var p=S.planets[i];
-    if(p.r < L*0.42*1.08) continue;
+    if(p.r < L*0.66) continue;
     for(var sgn=-1;sgn<=1;sgn+=2){
       var g=coverGeom(p,sgn,0,0);
       var T=tuckedPoint(g), X=exposedPoint(g);
@@ -272,7 +272,7 @@ function buildPlanets(plan,anchor){
     var px=bx+side*(w*(0.10+rnd()*0.15));
     var py=by+(rnd()-0.5)*h*0.09;
     var heavy=(plan.heavy && i===plan.planets-1);
-    var minR=Math.max(26,S.enemyLen*0.58);
+    var minR=Math.max(30,S.enemyLen*0.72);
     var pr=Math.max(minR, unit*(heavy?0.082:0.062+rnd()*0.03));
     px=Math.max(pr+8,Math.min(w-pr-8,px));
     py=Math.max(pr+90,Math.min(h-pr-140,py));
@@ -505,6 +505,25 @@ function endShot(crashed){
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
 }
 
+/* the hit region is the hull itself, with a 3px grace: any exposed part counts */
+function hullHit(px,py,ep){
+  var ang=Math.atan2(ep.dir.y,ep.dir.x);
+  var ca=Math.cos(ang), sa=Math.sin(ang);
+  var dx=px-ep.x, dy=py-ep.y;
+  var lx=dx*ca+dy*sa, ly=-dx*sa+dy*ca;
+  var pts=hullPoints(ep.L), n=pts.length, inside=false, edge=1e9;
+  for(var i=0,j=n-1;i<n;j=i++){
+    var xi=pts[i].x, yi=pts[i].y, xj=pts[j].x, yj=pts[j].y;
+    if(((yi>ly)!==(yj>ly)) && (lx < (xj-xi)*(ly-yi)/(yj-yi)+xi)) inside=!inside;
+    var ex=xj-xi, ey=yj-yi, l2=ex*ex+ey*ey||1;
+    var t=((lx-xi)*ex+(ly-yi)*ey)/l2; t=Math.max(0,Math.min(1,t));
+    var ddx=lx-(xi+ex*t), ddy=ly-(yi+ey*t);
+    var d2=ddx*ddx+ddy*ddy;
+    if(d2<edge) edge=d2;
+  }
+  return inside || edge<9;
+}
+
 function startKill(ep){
   var L=ep.L, pts=hullPoints(L), ang=Math.atan2(ep.dir.y,ep.dir.x);
   var ca=Math.cos(ang), sa=Math.sin(ang);
@@ -619,14 +638,7 @@ function update(dt){
     if(crashed){ endShot(true); return; }
     // enemy hull: any part of it counts, and the planets still block everything behind them
     var ep=enemyPose(S.t);
-    if(ep && ep.u>0.02){
-      var rx=S.probe.x-ep.x, ry=S.probe.y-ep.y;
-      var along=rx*ep.dir.x+ry*ep.dir.y;
-      var hl=hullHL(ep.L);
-      along=Math.max(-hl,Math.min(hl,along));
-      var hx=ep.x+ep.dir.x*along, hy=ep.y+ep.dir.y*along;
-      if(Math.hypot(S.probe.x-hx,S.probe.y-hy) < hullHW(ep.L)){ startKill(ep); return; }
-    }
+    if(ep && ep.u>0.02 && hullHit(S.probe.x,S.probe.y,ep)){ startKill(ep); return; }
   }
   S.trail.push({x:S.probe.x,y:S.probe.y});
   if(S.trail.length>160) S.trail.shift();
