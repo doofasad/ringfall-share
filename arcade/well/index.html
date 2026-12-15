@@ -47,7 +47,7 @@ h1{font-size:32px;letter-spacing:.42em;margin:0 0 10px .42em;font-weight:700;col
 <body>
 <canvas id="c"></canvas>
 <div class="hud">
-  <div><div class="lbl">Hole</div><div class="val" id="hole">1</div></div>
+  <div><div class="lbl">Wave</div><div class="val" id="hole">1</div></div>
   <div style="text-align:right"><div class="lbl">Shots left</div><div class="val" id="shots">3</div></div>
 </div>
 <div class="hint" id="hint">Drag back from the probe, release to fire</div>
@@ -61,7 +61,7 @@ h1{font-size:32px;letter-spacing:.42em;margin:0 0 10px .42em;font-weight:700;col
 <div class="card" id="start">
   <h1>WELL</h1>
   <div class="sub">One flick per shot. The planets do the steering.</div>
-  <div class="rules"><b>Drag back</b> to aim, release to fire.<br>Fall into the hole.</div>
+  <div class="rules"><b>Drag back</b> to aim, release to fire.<br>Curve a shot round a planet into the ship hiding behind it.</div>
   <div class="best" id="bestStart"></div>
   <div class="go">Tap to start</div>
 </div>
@@ -86,21 +86,34 @@ var elTutText=document.getElementById('tuttext'), elHelp=document.getElementById
 var TAU=Math.PI*2;
 
 var w=0,h=0,dpr=1,unit=390;
+
+/* deterministic rng for the balance sweep, plain Math.random in play */
+var _seeded=false,_seed=1;
+function rnd(){
+  if(!_seeded) return Math.random();
+  _seed=(_seed*1664525+1013904223)>>>0;
+  return _seed/4294967296;
+}
+function setSeed(s){
+  if(s===null||s===undefined){ _seeded=false; return; }
+  _seeded=true; _seed=(s>>>0)||1;
+}
+
 var S={
   state:'start', hole:1, shots:3, best:0,
   planets:[], probe:{x:0,y:0,vx:0,vy:0}, start:{x:0,y:0},
-  target:{x:0,y:0,r:44,coreR:22},
+  enemy:null, enemyPlan:null, enemyLen:22,
   flying:false, trail:[], ghost:[], aim:null, t:0, flash:0, shake:0,
-  capture:null, holePulse:0,
+  burst:[], hitT:0, kills:0,
   tut:{active:false,step:1,idle:0}
 };
 
-/* ---------- difficulty by hole ---------- */
+/* ---------- difficulty by wave ---------- */
 function holePlan(n){
-  if(n<=2) return {planets:1, orbit:0,    heavy:false, capScale:1,    shots:3};
-  if(n<=4) return {planets:2, orbit:0.11, heavy:false, capScale:1,    shots:3};
-  if(n<=6) return {planets:2, orbit:0.14, heavy:true,  capScale:0.88, shots:3};
-  return       {planets:3, orbit:0.16, heavy:true,  capScale:0.85, shots:2};
+  if(n<=2) return {planets:1, orbit:0,    heavy:false, shots:3, tuck:2.40, expose:1.45, switchCovers:false, drift:0};
+  if(n<=4) return {planets:2, orbit:0.11, heavy:false, shots:3, tuck:2.90, expose:1.15, switchCovers:false, drift:0};
+  if(n<=6) return {planets:2, orbit:0.13, heavy:true,  shots:3, tuck:3.10, expose:1.00, switchCovers:true,  drift:0};
+  return       {planets:3, orbit:0.15, heavy:true,  shots:2, tuck:3.20, expose:0.90, switchCovers:true,  drift:1};
 }
 
 function loadBest(){ try{ S.best=parseInt(localStorage.getItem('well.best')||'0',10)||0; }catch(e){ S.best=0; } }
@@ -114,7 +127,7 @@ function resize(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   unit=Math.min(w,h);
 }
-window.addEventListener('resize',function(){ resize(); if(S.state==='play'&&!S.flying) layout(); });
+window.addEventListener('resize',function(){ resize(); if(S.state==='play'&&!S.flying&&!S.hitT) layout(); });
 window.addEventListener('orientationchange',function(){ setTimeout(resize,120); });
 
 var AC=null;
@@ -132,28 +145,114 @@ function beep(f1,f2,dur,type,vol){
   }catch(e){}
 }
 
-/* ---------- hole layout ---------- */
-function layout(){
-  var plan=holePlan(S.hole);
-  S.shots=plan.shots;
-  S.start={x:w*0.5, y:h*0.87};
-  var coreR=Math.max(19, unit*0.056)*plan.capScale;
-  S.target={
-    x:w*(0.30+Math.random()*0.40),
-    y:h*(0.13+Math.random()*0.17),
-    coreR:coreR,
-    r:coreR*2.05
-  };
+/* ---------- the enemy ship ---------- */
+function enemyLen(){ return Math.max(20,Math.min(30,unit*0.075)); }
+function shotSpeed(pow){ return 120+780*pow; }
+
+function planetPos(p,tt){
+  if(!p.w) return {x:p.x0,y:p.y0};
+  var a=p.a0+p.w*tt;
+  return {x:p.x0+p.orbR*Math.cos(a), y:p.y0+p.orbR*Math.sin(a)*0.62};
+}
+
+/* does the straight line from the pad to X pass behind the planet? */
+function blockedBy(A,X,P,pr){
+  var dx=X.x-A.x, dy=X.y-A.y, L2=dx*dx+dy*dy||1;
+  var t=((P.x-A.x)*dx+(P.y-A.y)*dy)/L2;
+  t=Math.max(0,Math.min(1,t));
+  var cx=A.x+dx*t, cy=A.y+dy*t;
+  return Math.hypot(cx-P.x,cy-P.y) < pr*0.86;
+}
+
+function coverGeom(p,phi,tt){
+  var A=S.start, P=planetPos(p,tt===undefined?0:tt);
+  var dx=P.x-A.x, dy=P.y-A.y, dd=Math.hypot(dx,dy)||1;
+  var d={x:dx/dd,y:dy/dd}, tg={x:-d.y,y:d.x};
+  var dir={x:d.x*Math.cos(phi)+tg.x*Math.sin(phi), y:d.y*Math.cos(phi)+tg.y*Math.sin(phi)};
+  var L=enemyLen();
+  var inR=p.r*0.15, outR=p.r+L*1.55;
+  return {P:P,dir:dir,inR:inR,outR:outR,L:L,d:d,tg:tg};
+}
+
+/* pick the best (planet, side, phiMax) cover spots: ship fully behind the planet */
+function coverSpots(){
+  var A=S.start, out=[];
+  for(var i=0;i<S.planets.length;i++){
+    var p=S.planets[i];
+    for(var sgn=-1;sgn<=1;sgn+=2){
+      var phiMax=0;
+      for(var ph=0;ph<=0.86;ph+=0.04){
+        var g=coverGeom(p,sgn*ph,0);
+        var X={x:g.P.x+g.dir.x*g.outR, y:g.P.y+g.dir.y*g.outR};
+        if(!blockedBy(A,X,g.P,p.r)) break;
+        if(X.x<14||X.x>w-14||X.y<14||X.y>h-14) break;
+        var clash=false;
+        for(var k=0;k<S.planets.length;k++){
+          if(k===i) continue;
+          var q=planetPos(S.planets[k],0);
+          if(Math.hypot(q.x-X.x,q.y-X.y) < q.r+g.L*1.1) clash=true;
+        }
+        if(clash) break;
+        phiMax=ph;
+      }
+      if(phiMax>0.001){
+        out.push({idx:i,side:sgn,phiMax:phiMax,reach:Math.hypot(p.x0-A.x,p.y0-A.y)});
+      }
+    }
+  }
+  return out;
+}
+
+/* ---------- solvability ---------- */
+function hullHL(L){ return L*0.80; }
+function hullHW(L){ return Math.max(8,L*0.62); }
+
+/* how many distinct flicks put the probe through the ship where it peeks out */
+function reachCount(idx,phi){
+  var A=S.start, L=S.enemyLen, hw=hullHW(L), hl=hullHL(L);
+  var p=S.planets[idx];
+  if(!p) return 0;
+  var cnt=0, POW=[0.40,0.65,0.90];
+  for(var ai=0;ai<24;ai++){
+    var ang=ai/24*TAU;
+    for(var pi=0;pi<3;pi++){
+      var sp=shotSpeed(POW[pi]);
+      var x=A.x,y=A.y,vx=Math.cos(ang)*sp,vy=Math.sin(ang)*sp,tt=S.t,dt=1/120,ok=false;
+      for(var i=0;i<320;i++){
+        var a=accel(x,y,tt);
+        vx+=a.x*dt; vy+=a.y*dt; x+=vx*dt; y+=vy*dt; tt+=dt;
+        var crash=false;
+        for(var k=0;k<S.planets.length;k++){
+          var q=planetPos(S.planets[k],tt);
+          if(Math.hypot(q.x-x,q.y-y)<q.r+4){ crash=true; break; }
+        }
+        if(crash) break;
+        if(x<-260||x>w+260||y<-260||y>h+260) break;
+        var g=coverGeom(p,phi,tt);
+        var ex=g.P.x+g.dir.x*g.outR, ey=g.P.y+g.dir.y*g.outR;
+        var ux=-g.dir.x, uy=-g.dir.y;
+        var al=(x-ex)*ux+(y-ey)*uy;
+        al=Math.max(-hl,Math.min(hl,al));
+        if(Math.hypot(x-(ex+ux*al),y-(ey+uy*al))<hw){ ok=true; break; }
+      }
+      if(ok) cnt++;
+    }
+  }
+  return cnt;
+}
+
+/* ---------- wave layout ---------- */
+function buildPlanets(plan,anchor){
   S.planets=[];
   for(var i=0;i<plan.planets;i++){
     var f=(i+1)/(plan.planets+1);
-    var bx=S.start.x+(S.target.x-S.start.x)*f;
-    var by=S.start.y+(S.target.y-S.start.y)*f;
+    var bx=S.start.x+(anchor.x-S.start.x)*f;
+    var by=S.start.y+(anchor.y-S.start.y)*f;
     var side=(i%2===0?1:-1);
-    var px=bx+side*(w*(0.10+Math.random()*0.15));
-    var py=by+(Math.random()-0.5)*h*0.09;
+    var px=bx+side*(w*(0.10+rnd()*0.15));
+    var py=by+(rnd()-0.5)*h*0.09;
     var heavy=(plan.heavy && i===plan.planets-1);
-    var pr=Math.max(19, unit*(heavy?0.075:0.055+Math.random()*0.03));
+    var pr=Math.max(19, unit*(heavy?0.075:0.055+rnd()*0.03));
     px=Math.max(pr+8,Math.min(w-pr-8,px));
     py=Math.max(pr+90,Math.min(h-pr-140,py));
     var ok=true;
@@ -162,34 +261,144 @@ function layout(){
       if(Math.hypot(q.x0-px,q.y0-py) < q.r+pr+unit*0.10) ok=false;
     }
     if(Math.hypot(px-S.start.x,py-S.start.y) < pr+unit*0.22) ok=false;
-    if(Math.hypot(px-S.target.x,py-S.target.y) < pr+S.target.r+unit*0.10) ok=false;
     if(!ok) continue;
     S.planets.push({
       x0:px, y0:py, r:pr,
       pull:pr*pr*(heavy?16000:9000),
       heavy:heavy,
-      orbR: plan.orbit>0 ? unit*(0.05+Math.random()*0.05) : 0,
-      a0: Math.random()*TAU,
-      w: plan.orbit>0 ? plan.orbit*(Math.random()<0.5?-1:1)*(0.7+Math.random()*0.6) : 0
+      orbR: plan.orbit>0 ? unit*(0.05+rnd()*0.05) : 0,
+      a0: rnd()*TAU,
+      w: plan.orbit>0 ? plan.orbit*(rnd()<0.5?-1:1)*(0.7+rnd()*0.6) : 0
     });
   }
   if(!S.planets.length){
-    // never leave a hole without a planet to bend round
-    S.planets.push({x0:w*0.5,y0:h*0.55,r:Math.max(20,unit*0.06),pull:Math.pow(Math.max(20,unit*0.06),2)*9000,
-      heavy:false,orbR:0,a0:0,w:0});
+    var rr=Math.max(20,unit*0.06);
+    S.planets.push({x0:w*0.5,y0:h*0.52,r:rr,pull:rr*rr*9000,heavy:false,orbR:0,a0:0,w:0});
   }
-  S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
-  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null; S.capture=null;
 }
 
-function planetPos(p, tt){
-  if(!p.w) return {x:p.x0,y:p.y0};
-  var a=p.a0+p.w*tt;
-  return {x:p.x0+p.orbR*Math.cos(a), y:p.y0+p.orbR*Math.sin(a)*0.62};
+function layout(){
+  var plan=holePlan(S.hole);
+  S.shots=plan.shots;
+  S.start={x:w*0.5, y:h*0.87};
+  S.enemyLen=enemyLen();
+
+  var best=null;
+  for(var attempt=0;attempt<4;attempt++){
+    var anchor={x:w*(0.30+rnd()*0.40), y:h*(0.13+rnd()*0.17)};
+    buildPlanets(plan,anchor);
+    var spots=coverSpots();
+    spots.sort(function(a,b){ return b.reach-a.reach; });
+    var top=spots.slice(0,3);
+    for(var i=0;i<top.length;i++){
+      top[i].score=reachCount(top[i].idx,0);
+    }
+    if(plan.drift){
+      // the exit slides along the rim while it is hidden: judge the worst point of the swing
+      for(var i3=0;i3<Math.min(2,spots.length);i3++){
+        var dm=Math.min(0.30,spots[i3].phiMax);
+        var sA=reachCount(spots[i3].idx,dm), sB=reachCount(spots[i3].idx,-dm);
+        spots[i3].score=Math.min(spots[i3].score,sA,sB);
+      }
+    }
+    for(var i2=0;i2<spots.length;i2++) if(spots[i2].score===undefined) spots[i2].score=0;
+    spots.sort(function(a,b){
+      if(b.score!==a.score) return b.score-a.score;
+      return b.reach-a.reach;
+    });
+    if(!best || !best.spots.length || (spots.length && spots[0].score>best.spots[0].score)){
+      best={planets:S.planets.slice(),spots:spots};
+    }
+    if(spots.length && spots[0].score>=3) break;
+  }
+  S.planets=best.planets;
+  var spots=best.spots;
+  if(!spots.length){
+    var pi=0,top=1e9;
+    for(var z=0;z<S.planets.length;z++){ if(S.planets[z].y0<top){ top=S.planets[z].y0; pi=z; } }
+    spots=[{idx:pi,side:1,phiMax:0,reach:0,score:0}];
+  }
+  var covers=[spots[0].idx];
+  if(plan.switchCovers){
+    for(var s2=1;s2<spots.length;s2++){ if(spots[s2].idx!==covers[0]){ covers.push(spots[s2].idx); break; } }
+  }
+  var chosen=spots[0];
+  S.enemyPlan={
+    tuck:plan.tuck, expose:plan.expose, drift:plan.drift, switchCovers:plan.switchCovers,
+    covers:covers, spot:chosen, spotList:spots, slide:0.16, solve:chosen.score||0
+  };
+  S.enemy={
+    cover:chosen.idx, side:chosen.side, phiMax:Math.max(0.001,chosen.phiMax),
+    driftMax:Math.min(0.30,Math.max(0.001,chosen.phiMax)),
+    phi:0, dphi:(rnd()<0.5?-1:1)*0.30, u:0, mode:'tuck', mt:plan.tuck*0.35
+  };
+
+  S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
+  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null; S.hitT=0;
+}
+
+/* ---------- enemy pose + cycle ---------- */
+function enemyPose(tt){
+  var E=S.enemy; if(!E) return null;
+  var p=S.planets[E.cover]; if(!p) return null;
+  var g=coverGeom(p,E.phi,tt);
+  var r=g.inR+(g.outR-g.inR)*E.u;
+  return {x:g.P.x+g.dir.x*r, y:g.P.y+g.dir.y*r, dir:g.dir, P:g.P, planet:p, u:E.u, L:g.L};
+}
+
+function pickCover(){
+  var E=S.enemy, pl=S.enemyPlan;
+  if(!pl||pl.covers.length<2) return;
+  var others=[];
+  for(var i=0;i<pl.spotList.length;i++){
+    var s=pl.spotList[i];
+    if(s.idx!==E.cover) others.push(s);
+  }
+  if(!others.length) return;
+  var pick=others[Math.floor(rnd()*others.length)];
+  E.cover=pick.idx; E.side=pick.side; E.phiMax=Math.max(0.001,pick.phiMax);
+  E.driftMax=Math.min(0.30,Math.max(0.001,pick.phiMax));
+  E.phi=0; E.dphi=(rnd()<0.5?-1:1)*0.30; E.u=0;
+}
+
+function enemyUpdate(dt){
+  var E=S.enemy, pl=S.enemyPlan;
+  if(!E||!pl) return;
+  E.mt+=dt;
+  if(E.mode==='tuck'){
+    if(pl.drift){
+      E.phi+=E.dphi*dt;
+      if(Math.abs(E.phi)>=E.driftMax){ E.phi=Math.sign(E.phi)*E.driftMax; E.dphi=-E.dphi; }
+    }
+    if(E.u>0) E.u=Math.max(0,E.u-dt/pl.slide);
+    if(E.mt>=pl.tuck){
+      E.mode='out'; E.mt=0;
+      beep(300,360,0.10,'triangle',0.05);
+    }
+  } else {
+    if(E.u<1) E.u=Math.min(1,E.u+dt/pl.slide);
+    if(E.mt>=pl.expose){
+      E.mode='tuck'; E.mt=0;
+      if(pl.switchCovers && pl.covers.length>1) pickCover();
+      else if(pl.drift){ E.dphi=(rnd()<0.5?-1:1)*0.30; }
+    }
+  }
+}
+
+function setPhase(p){
+  var E=S.enemy, pl=S.enemyPlan;
+  if(!E||!pl) return;
+  if(p<pl.tuck){ E.mode='tuck'; E.mt=p; E.u=0; }
+  else { E.mode='out'; E.mt=p-pl.tuck; E.u=Math.min(1,(p-pl.tuck)/pl.slide); }
+}
+
+function cycleLen(){
+  var pl=S.enemyPlan; if(!pl) return 1;
+  return pl.tuck+pl.expose;
 }
 
 function newRun(){
-  S.state='play'; S.hole=1; S.flash=0; S.shake=0; S.holePulse=0;
+  S.state='play'; S.hole=1; S.flash=0; S.shake=0; S.burst=[]; S.hitT=0;
   S.tut={active:false,step:1,idle:0};
   layout();
   elHelp.classList.remove('hide');
@@ -199,7 +408,7 @@ function newRun(){
 function syncHud(){ elHole.textContent=S.hole; elShots.textContent=S.shots; }
 function showStart(){
   S.state='start';
-  elBestStart.textContent = S.best>0?('Best '+S.best+' holes'):'';
+  elBestStart.textContent = S.best>0?('Best '+S.best+' waves'):'';
   elOver.classList.add('hide'); elStart.classList.remove('hide');
 }
 function runOver(){
@@ -207,14 +416,14 @@ function runOver(){
   var cleared=S.hole-1;
   if(cleared>S.best){ S.best=cleared; saveBest(); }
   elFinal.textContent=cleared;
-  elBestEnd.textContent='Best '+S.best+' holes';
+  elBestEnd.textContent='Best '+S.best+' waves';
   elOver.classList.remove('hide');
   beep(190,45,0.5,'sawtooth',0.16); S.shake=0.5;
 }
 function nextHole(){
   S.hole++; layout(); syncHud();
   beep(520,1100,0.24,'sine',0.1);
-  S.flash=0.6; S.holePulse=1;
+  S.flash=0.6;
 }
 
 /* ---------- tutorial ---------- */
@@ -223,7 +432,7 @@ function tutDone(){ try{ return localStorage.getItem(TUTKEY)==='1'; }catch(e){ r
 function tutMark(){ try{ localStorage.setItem(TUTKEY,'1'); }catch(e){} }
 function tutText(){
   elTutStep.textContent=S.tut.step+' / 2';
-  elTutText.textContent = S.tut.step===1 ? 'Drag back from the probe to aim.' : 'Release to fire.';
+  elTutText.textContent = S.tut.step===1 ? 'Drag back from the probe to aim.' : 'Release to fire. The planet bends the shot.';
   elTut.classList.remove('hide');
 }
 function tutStart(){
@@ -269,6 +478,21 @@ function endShot(crashed){
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
 }
 
+function hitShip(ep){
+  S.flying=false;
+  S.kills++;
+  S.probe={x:ep.x,y:ep.y,vx:0,vy:0};
+  S.ghost=S.trail.slice(); S.trail=[];
+  for(var i=0;i<24;i++){
+    var a=rnd()*TAU, sp=50+rnd()*300;
+    S.burst.push({x:ep.x+rnd()*6-3,y:ep.y+rnd()*6-3,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+      life:0.40+rnd()*0.55,max:0.95,hot:rnd()<0.5});
+  }
+  S.flash=0.9; S.shake=0.38; S.hitT=0.62;
+  beep(820,150,0.26,'square',0.12);
+  beep(300,70,0.42,'sawtooth',0.10);
+}
+
 /* ---------- input ---------- */
 var drag={on:false,sx:0,sy:0,x:0,y:0};
 function down(e){
@@ -276,7 +500,7 @@ function down(e){
   audio();
   if(S.state==='start'){ elStart.classList.add('hide'); newRun(); return; }
   if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
-  if(S.flying||S.capture) return;
+  if(S.flying||S.hitT) return;
   var t=e.touches?e.touches[0]:e;
   drag.on=true; drag.sx=t.clientX; drag.sy=t.clientY; drag.x=t.clientX; drag.y=t.clientY;
   try{ if(e.target&&e.target.setPointerCapture&&e.pointerId!==undefined) e.target.setPointerCapture(e.pointerId); }catch(err){}
@@ -294,7 +518,7 @@ function up(){
   if(!drag.on) return;
   drag.on=false;
   if(!S.aim||S.state!=='play'||S.flying){ S.aim=null; return; }
-  var sp=120+900*S.aim.pow;
+  var sp=shotSpeed(S.aim.pow);
   S.probe.vx=S.aim.dx*sp; S.probe.vy=S.aim.dy*sp;
   S.flying=true; S.trail=[]; S.aim=null;
   beep(420,760,0.12,'triangle',0.09);
@@ -318,22 +542,21 @@ function update(dt){
   S.t+=dt;
   if(S.flash>0) S.flash=Math.max(0,S.flash-dt*1.8);
   if(S.shake>0) S.shake=Math.max(0,S.shake-dt);
-  if(S.holePulse>0) S.holePulse=Math.max(0,S.holePulse-dt*1.6);
+  for(var bi=S.burst.length-1;bi>=0;bi--){
+    var b=S.burst[bi];
+    b.life-=dt; if(b.life<=0){ S.burst.splice(bi,1); continue; }
+    b.x+=b.vx*dt; b.y+=b.vy*dt; b.vx*=0.965; b.vy*=0.965;
+  }
   if(S.state!=='play') return;
   tutUpdate(dt);
 
-  // capture animation: spiral in, stretch, vanish
-  if(S.capture){
-    var c=S.capture;
-    c.t+=dt;
-    var k=Math.min(1,c.t/c.dur);
-    var rr=c.r0*(1-k)*(1-k*0.35);
-    var ang=c.a0+c.spin*Math.pow(k,0.6);
-    S.probe.x=S.target.x+rr*Math.cos(ang);
-    S.probe.y=S.target.y+rr*Math.sin(ang)*0.92;
-    if(k>=1){ S.capture=null; nextHole(); }
+  if(S.hitT>0){
+    S.hitT-=dt;
+    if(S.hitT<=0){ S.hitT=0; nextHole(); }
     return;
   }
+
+  enemyUpdate(dt);
   if(!S.flying) return;
 
   var steps=4, hstep=dt/steps;
@@ -341,19 +564,30 @@ function update(dt){
     var a=accel(S.probe.x,S.probe.y,S.t);
     S.probe.vx+=a.x*hstep; S.probe.vy+=a.y*hstep;
     S.probe.x+=S.probe.vx*hstep; S.probe.y+=S.probe.vy*hstep;
+    var crashed=false;
     for(var i=0;i<S.planets.length;i++){
       var p=S.planets[i], pos=planetPos(p,S.t);
-      if(Math.hypot(pos.x-S.probe.x,pos.y-S.probe.y) < p.r+4){ endShot(true); return; }
+      if(Math.hypot(pos.x-S.probe.x,pos.y-S.probe.y) < p.r+4){ crashed=true; break; }
     }
-    var dT=Math.hypot(S.target.x-S.probe.x, S.target.y-S.probe.y);
-    if(dT < S.target.r){
-      // caught: start the spiral instead of a pop
-      S.flying=false;
-      S.capture={t:0, dur:0.72, r0:Math.max(dT,4), a0:Math.atan2(S.probe.y-S.target.y,S.probe.x-S.target.x),
-        spin:3.4};
-      S.holePulse=1;
-      beep(180,60,0.5,'sine',0.12);
-      return;
+    if(crashed){ endShot(true); return; }
+    // enemy hull: capsule along its axis, only the part clear of the planet counts
+    var ep=enemyPose(S.t);
+    if(ep && ep.u>0.02){
+      var ux=-ep.dir.x, uy=-ep.dir.y;             // nose points back at its cover
+      var rx=S.probe.x-ep.x, ry=S.probe.y-ep.y;
+      var along=rx*ux+ry*uy;
+      var hl=hullHL(ep.L);
+      along=Math.max(-hl,Math.min(hl,along));
+      var hx=ep.x+ux*along, hy=ep.y+uy*along;
+      var hw=hullHW(ep.L);
+      if(Math.hypot(S.probe.x-hx,S.probe.y-hy) < hw){
+        var clear=true;
+        for(var q2=0;q2<S.planets.length;q2++){
+          var pq=planetPos(S.planets[q2],S.t);
+          if(Math.hypot(pq.x-hx,pq.y-hy) < pq.r+1){ clear=false; break; }
+        }
+        if(clear){ hitShip(ep); return; }
+      }
     }
   }
   S.trail.push({x:S.probe.x,y:S.probe.y});
@@ -361,94 +595,7 @@ function update(dt){
   if(S.probe.x<-260||S.probe.x>w+260||S.probe.y<-260||S.probe.y>h+260) endShot(false);
 }
 
-/* ---------- draw: the hole ---------- */
-function drawHole(tt){
-  var t=S.target, R=t.coreR, x=t.x, y=t.y;
-  var pulse=1+0.10*S.holePulse;
-
-  // dark well: the background near it is pulled in and dimmed
-  var well=ctx.createRadialGradient(x,y,R*0.9,x,y,R*4.6);
-  well.addColorStop(0,'rgba(0,0,0,0.92)');
-  well.addColorStop(0.42,'rgba(0,0,0,0.72)');
-  well.addColorStop(0.72,'rgba(0,0,0,0.34)');
-  well.addColorStop(1,'rgba(0,0,0,0)');
-  ctx.fillStyle=well;
-  ctx.beginPath(); ctx.arc(x,y,R*4.6,0,TAU); ctx.fill();
-
-  // accretion band geometry: an ellipse seen at a low angle
-  var bandA=R*2.35, bandB=R*0.46, tilt=-0.16;
-
-  // far half of the band (behind the hole, along the top)
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0,0,w,y); ctx.clip();
-  drawBand(x,y,bandA,bandB,tilt,tt,0.55);
-  ctx.restore();
-
-  // lensing arcs: light bent over the top and under the bottom
-  drawLensArc(x,y,R*1.62,R*1.12,Math.PI*1.00,Math.PI*2.00,1.0);
-  drawLensArc(x,y,R*1.62,R*1.12,Math.PI*0.00,Math.PI*1.00,0.8);
-
-  // pure black core, hard edge
-  ctx.beginPath(); ctx.arc(x,y,R*pulse,0,TAU);
-  ctx.fillStyle='#000'; ctx.fill();
-
-  // photon ring, thin and bright, a touch brighter on one side
-  ctx.save();
-  ctx.lineWidth=Math.max(1.4,R*0.075);
-  ctx.strokeStyle='rgba(255,214,170,0.55)';
-  ctx.beginPath(); ctx.arc(x,y,R*pulse+ctx.lineWidth*0.5,0,TAU); ctx.stroke();
-  var g=ctx.createLinearGradient(x-R,y-R,x+R,y+R);
-  g.addColorStop(0,'rgba(255,246,232,0.95)');
-  g.addColorStop(0.45,'rgba(255,206,150,0.55)');
-  g.addColorStop(1,'rgba(255,236,214,0.85)');
-  ctx.strokeStyle=g; ctx.lineWidth=Math.max(1,R*0.042);
-  ctx.beginPath(); ctx.arc(x,y,R*pulse+ctx.lineWidth*0.5,0,TAU); ctx.stroke();
-  ctx.restore();
-
-  // near half of the band (in front, along the bottom)
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0,y,w,h-y); ctx.clip();
-  drawBand(x,y,bandA,bandB,tilt,tt,1.0);
-  ctx.restore();
-}
-
-function drawBand(x,y,A,B,tilt,tt,alpha){
-  ctx.save();
-  ctx.translate(x,y); ctx.rotate(tilt);
-  ctx.lineCap='round';
-  // the matter itself
-  ctx.strokeStyle='rgba(255,150,70,'+(0.55*alpha)+')';
-  ctx.lineWidth=Math.max(2.2,B*0.34);
-  ctx.beginPath(); ctx.ellipse(0,0,A,B,0,0,TAU); ctx.stroke();
-  ctx.strokeStyle='rgba(255,225,180,'+(0.75*alpha)+')';
-  ctx.lineWidth=Math.max(1.1,B*0.13);
-  ctx.beginPath(); ctx.ellipse(0,0,A,B,0,0,TAU); ctx.stroke();
-  // matter in motion: bright knots travelling round the band
-  for(var i=0;i<5;i++){
-    var a=tt*(0.55+0.08*i)+i*1.26;
-    var kx=A*Math.cos(a), ky=B*Math.sin(a);
-    var br=Math.max(1.6,B*0.30)*(0.7+0.3*Math.sin(tt*3+i));
-    var kg=ctx.createRadialGradient(kx,ky,0,kx,ky,br*3.2);
-    kg.addColorStop(0,'rgba(255,236,200,'+(0.85*alpha)+')');
-    kg.addColorStop(0.4,'rgba(255,160,80,'+(0.42*alpha)+')');
-    kg.addColorStop(1,'rgba(255,120,40,0)');
-    ctx.fillStyle=kg;
-    ctx.beginPath(); ctx.arc(kx,ky,br*3.2,0,TAU); ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawLensArc(x,y,rx,ry,a0,a1,alpha){
-  ctx.save();
-  ctx.strokeStyle='rgba(255,186,120,'+(0.40*alpha)+')';
-  ctx.lineWidth=Math.max(2.4,rx*0.05);
-  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,a0,a1); ctx.stroke();
-  ctx.strokeStyle='rgba(255,244,226,'+(0.80*alpha)+')';
-  ctx.lineWidth=Math.max(1.0,rx*0.017);
-  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,a0,a1); ctx.stroke();
-  ctx.restore();
-}
-
+/* ---------- draw ---------- */
 function drawPlanet(p,tt){
   var pos=planetPos(p,tt);
   var g=ctx.createRadialGradient(pos.x,pos.y,p.r*0.35,pos.x,pos.y,p.r*(p.heavy?3.4:2.3));
@@ -456,7 +603,6 @@ function drawPlanet(p,tt){
   g.addColorStop(1,'rgba(50,80,160,0)');
   ctx.fillStyle=g;
   ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r*(p.heavy?3.4:2.3),0,TAU); ctx.fill();
-  // the well ring, wider on the heavy one
   ctx.strokeStyle=p.heavy?'rgba(190,160,255,0.28)':'rgba(120,180,255,0.16)';
   ctx.lineWidth=1;
   ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r*(p.heavy?2.1:1.6),0,TAU); ctx.stroke();
@@ -471,6 +617,71 @@ function drawPlanet(p,tt){
   ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r,0,TAU); ctx.stroke();
 }
 
+function drawEnemy(tt){
+  var E=S.enemy; if(!E) return;
+  var ep=enemyPose(tt); if(!ep) return;
+  var L=ep.L;
+  var nose=Math.atan2(-ep.dir.y,-ep.dir.x);   // nose turned back toward its cover
+  ctx.save();
+  ctx.translate(ep.x,ep.y); ctx.rotate(nose);
+
+  // engine flare leads the way out of cover
+  var fl=0.7+0.3*Math.sin(tt*9.5);
+  var eg=ctx.createRadialGradient(-L*0.56,0,0,-L*0.56,0,L*0.62);
+  eg.addColorStop(0,'rgba(255,222,168,'+(0.85*fl)+')');
+  eg.addColorStop(0.38,'rgba(255,140,60,'+(0.40*fl)+')');
+  eg.addColorStop(1,'rgba(255,110,40,0)');
+  ctx.fillStyle=eg;
+  ctx.beginPath(); ctx.arc(-L*0.56,0,L*0.62,0,TAU); ctx.fill();
+
+  // hull: a hard-edged dart, nothing round about it
+  ctx.beginPath();
+  ctx.moveTo(L*0.62,0);
+  ctx.lineTo(L*0.10,L*0.30);
+  ctx.lineTo(-L*0.26,L*0.24);
+  ctx.lineTo(-L*0.42,L*0.11);
+  ctx.lineTo(-L*0.42,-L*0.11);
+  ctx.lineTo(-L*0.26,-L*0.24);
+  ctx.lineTo(L*0.10,-L*0.30);
+  ctx.closePath();
+  var hg=ctx.createLinearGradient(-L*0.42,0,L*0.62,0);
+  hg.addColorStop(0,'#2c1d13');
+  hg.addColorStop(0.45,'#1d2735');
+  hg.addColorStop(1,'#151d29');
+  ctx.fillStyle=hg; ctx.fill();
+  ctx.strokeStyle='rgba(255,178,110,0.24)'; ctx.lineWidth=1; ctx.stroke();
+
+  // engine nozzle at the tail
+  ctx.fillStyle='rgba(255,232,190,'+(0.70+0.30*fl)+')';
+  ctx.fillRect(-L*0.46,-L*0.075,L*0.09,L*0.15);
+
+  // thin running light along the leading edges
+  ctx.beginPath();
+  ctx.moveTo(L*0.10,L*0.30); ctx.lineTo(L*0.62,0); ctx.lineTo(L*0.10,-L*0.30);
+  ctx.strokeStyle='rgba(255,240,220,0.72)'; ctx.lineWidth=1.1; ctx.stroke();
+  if((tt%1.15)<0.52){
+    ctx.fillStyle='rgba(255,255,255,0.95)';
+    ctx.fillRect(L*0.62-1.6,-1.6,3.2,3.2);
+  }
+  ctx.restore();
+}
+
+/* faint warm bloom on the planet's far rim while the ship is tucked */
+function drawCoverHint(tt){
+  var E=S.enemy; if(!E||E.u>0.35) return;
+  var p=S.planets[E.cover]; if(!p) return;
+  var pos=planetPos(p,S.t);
+  var g=coverGeom(p,E.phi,S.t);
+  var hx=pos.x+g.dir.x*p.r*0.92, hy=pos.y+g.dir.y*p.r*0.92;
+  var a=0.20+0.07*Math.sin(tt*1.9);
+  var grad=ctx.createRadialGradient(hx,hy,0,hx,hy,p.r*1.05);
+  grad.addColorStop(0,'rgba(255,166,92,'+a+')');
+  grad.addColorStop(0.45,'rgba(255,140,64,'+(a*0.45)+')');
+  grad.addColorStop(1,'rgba(255,120,40,0)');
+  ctx.fillStyle=grad;
+  ctx.beginPath(); ctx.arc(hx,hy,p.r*1.05,0,TAU); ctx.fill();
+}
+
 function draw(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.fillStyle='#02040a'; ctx.fillRect(0,0,w,h);
@@ -478,25 +689,34 @@ function draw(){
   if(S.shake>0){ shx=(Math.random()-0.5)*S.shake*14; shy=(Math.random()-0.5)*S.shake*14; }
   ctx.save(); ctx.translate(shx,shy);
 
-  // stars
   for(var i=0;i<34;i++){
     var sx=(i*151.7)%w, sy=(i*233.3)%h;
     ctx.fillStyle='rgba(150,200,235,0.22)';
     ctx.fillRect(sx,sy,1.3,1.3);
   }
 
-  drawHole(S.t);
-
+  // ship first, so its cover really covers it
+  drawEnemy(S.t);
   for(var p=0;p<S.planets.length;p++) drawPlanet(S.planets[p],S.t);
+  drawCoverHint(S.t);
 
-  // ghost of the last shot
+  // debris
+  for(var b=0;b<S.burst.length;b++){
+    var q=S.burst[b], k=Math.max(0,q.life/q.max);
+    ctx.strokeStyle = q.hot? 'rgba(255,244,225,'+(0.9*k)+')' : 'rgba(255,150,70,'+(0.85*k)+')';
+    ctx.lineWidth=1.6;
+    ctx.beginPath();
+    ctx.moveTo(q.x,q.y);
+    ctx.lineTo(q.x-q.vx*0.03,q.y-q.vy*0.03);
+    ctx.stroke();
+  }
+
   if(S.ghost.length>1){
     ctx.strokeStyle='rgba(120,160,200,0.16)'; ctx.lineWidth=1.2;
     ctx.beginPath(); ctx.moveTo(S.ghost[0].x,S.ghost[0].y);
     for(var g2=1;g2<S.ghost.length;g2++) ctx.lineTo(S.ghost[g2].x,S.ghost[g2].y);
     ctx.stroke();
   }
-  // live trail
   if(S.trail.length>1){
     for(var t2=1;t2<S.trail.length;t2++){
       var f=t2/S.trail.length;
@@ -506,22 +726,10 @@ function draw(){
     }
   }
 
-  // launch pad
   ctx.strokeStyle='rgba(140,200,235,0.35)'; ctx.lineWidth=1.4;
   ctx.beginPath(); ctx.arc(S.start.x,S.start.y,9,0,TAU); ctx.stroke();
 
-  // probe
-  if(S.capture){
-    var k=Math.min(1,S.capture.t/S.capture.dur);
-    var ang=Math.atan2(S.probe.y-S.target.y,S.probe.x-S.target.x)+Math.PI/2;
-    ctx.save();
-    ctx.translate(S.probe.x,S.probe.y); ctx.rotate(ang);
-    ctx.globalAlpha=Math.max(0,1-k*1.15);
-    ctx.fillStyle='#eafcff';
-    ctx.beginPath(); ctx.ellipse(0,0,10*(1+k*1.6),3.2*(1-k*0.6),0,0,TAU); ctx.fill();
-    ctx.restore();
-    ctx.globalAlpha=1;
-  } else if(!S.flying && S.state==='play'){
+  if(!S.flying && S.state==='play' && !S.hitT){
     var pp=0.5+0.5*Math.sin(S.t*3.4);
     var rg=ctx.createRadialGradient(S.probe.x,S.probe.y,0,S.probe.x,S.probe.y,16);
     rg.addColorStop(0,'rgba(190,250,255,0.85)');
@@ -530,15 +738,14 @@ function draw(){
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,16,0,TAU); ctx.fill();
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5.2+pp*0.7,0,TAU); ctx.fill();
-  } else if(S.flying){
+  } else if(S.flying || S.hitT){
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5,0,TAU); ctx.fill();
   }
 
-  // aim + preview
   if(S.aim && drag.on){
-    var L=unit*(0.12+0.40*S.aim.pow);
-    var ex=S.probe.x+S.aim.dx*L, ey=S.probe.y+S.aim.dy*L;
+    var L2=unit*(0.12+0.40*S.aim.pow);
+    var ex=S.probe.x+S.aim.dx*L2, ey=S.probe.y+S.aim.dy*L2;
     ctx.strokeStyle='rgba(127,230,255,0.85)'; ctx.lineWidth=2;
     ctx.setLineDash([6,7]);
     ctx.beginPath(); ctx.moveTo(S.probe.x,S.probe.y); ctx.lineTo(ex,ey); ctx.stroke();
@@ -547,8 +754,7 @@ function draw(){
     ctx.beginPath(); ctx.arc(ex,ey,4.5,0,TAU); ctx.fill();
     ctx.strokeStyle='rgba(127,230,255,0.30)'; ctx.lineWidth=3;
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,unit*0.085,-Math.PI/2,-Math.PI/2+TAU*S.aim.pow); ctx.stroke();
-    // predicted first half second, planets moving as they will
-    var sp2=120+900*S.aim.pow;
+    var sp2=shotSpeed(S.aim.pow);
     var qx=S.probe.x, qy=S.probe.y, qvx=S.aim.dx*sp2, qvy=S.aim.dy*sp2, qdt=1/120, qt=S.t;
     ctx.setLineDash([3,7]);
     ctx.strokeStyle='rgba(127,230,255,0.32)'; ctx.lineWidth=1.6;
@@ -559,7 +765,6 @@ function draw(){
       if(qi%2===0) ctx.lineTo(qx,qy);
     }
     ctx.stroke(); ctx.setLineDash([]);
-    // tutorial nudge on the probe
     if(S.tut.active && S.tut.idle>3){
       var na=0.3+0.3*Math.sin(S.t*5);
       ctx.strokeStyle='rgba(190,250,255,'+na+')'; ctx.lineWidth=2.2;
@@ -586,7 +791,28 @@ function frame(ts){
 
 loadBest(); resize(); layout(); showStart(); syncHud();
 requestAnimationFrame(frame);
-window.__well={S:S,newRun:newRun,accel:accel,layout:layout,nextHole:nextHole,planetPos:planetPos,holePlan:holePlan};
+
+/* ---------- test hooks ---------- */
+function sim(ang,pow,phase){
+  if(!S.enemyPlan) return false;
+  var k0=S.kills;
+  setPhase(phase);
+  S.state='play'; S.tut.active=false; S.hitT=0; S.flying=true; S.shots=99;
+  var sp=shotSpeed(pow);
+  S.probe={x:S.start.x,y:S.start.y,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp};
+  S.trail=[]; S.ghost=[];
+  for(var i=0;i<2600;i++){
+    update(1/120);
+    if(S.kills>k0) return true;
+    if(!S.flying||S.state!=='play') return false;
+  }
+  return false;
+}
+window.__well={
+  S:S,newRun:newRun,layout:layout,nextHole:nextHole,planetPos:planetPos,holePlan:holePlan,
+  setSeed:setSeed,enemyPose:enemyPose,enemyLen:enemyLen,setPhase:setPhase,cycleLen:cycleLen,
+  sim:sim,update:update,syncHud:syncHud
+};
 })();
 </script>
 </body>
