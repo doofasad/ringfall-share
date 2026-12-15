@@ -275,8 +275,20 @@ var finalStats = null;
 var audio = null;
 
 function bestScore() { return memorySave.bestScore; }
-function unit() { return Math.max(120, Math.min(viewW || 360, viewH || 640)); }
-function centre() { return { x: viewW / 2, y: viewH * 0.54 }; }
+// One scale authority for the whole playfield: the smaller side of the window,
+// so the rings always fit, capped so the outer ring never exceeds 70% of the
+// window height. Without the cap a wide or short window swells the rings until
+// they read as a diagram; with it the phone is untouched (the cap never binds
+// in portrait) and every other aspect ratio keeps the same picture, smaller.
+function fieldBase() { return Math.max(120, Math.min(viewW || 360, viewH || 640)); }
+function unit() { return Math.min(fieldBase(), ((viewH || 640) * 0.70) / 0.83); }
+function centre() {
+  // When the height cap is what decides the scale the playfield is a disc in a
+  // wide window: centre it in the window. In portrait keep the low centre that
+  // leaves room for the HUD above the planet.
+  var capped = unit() < fieldBase() - 0.5;
+  return { x: viewW / 2, y: viewH * (capped ? 0.5 : 0.54) };
+}
 function shrinkScale() { return 1 - Math.min(0.16, (scoreFloat / SCORE_FOR_MAX_DIFFICULTY) * 0.16); }
 function innerRadius() { return unit() * 0.295 * shrinkScale(); }
 function outerRadius() { return unit() * 0.415 * shrinkScale(); }

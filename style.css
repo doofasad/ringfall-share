@@ -153,7 +153,8 @@ body { -webkit-tap-highlight-color: transparent; }
   padding: 0 6vw;
 }
 .ready-logo {
-  width: min(75vw, 78vh); max-width: none; height: auto;
+  /* capped so the 520px wordmark is never stretched past its own 2x on a desktop */
+  width: min(75vw, 78vh, 420px); max-width: none; height: auto;
   filter: drop-shadow(0 12px 34px rgba(0, 0, 0, 0.55));
 }
 .ready-prompt {
@@ -297,3 +298,20 @@ body { -webkit-tap-highlight-color: transparent; }
 .portrait-gate .panel-actions { display: flex; }
 .portrait-gate .panel-title { font-size: 38px; }
 .portrait-gate .panel-sub { max-width: 250px; margin-left: auto; margin-right: auto; }
+
+/* ---- wide windows: the canvas fills the window and the playfield is capped at
+   70% of the window height, so the HUD keeps its real corner anchoring and
+   steps up a size instead of looking lost in the corner of a desktop window.
+   The phone rules above are untouched: this only starts at 900px wide. ---- */
+@media (min-width: 900px) {
+  .hud {
+    padding: calc(20px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) 0 calc(24px + env(safe-area-inset-left));
+  }
+  .hud-label { font-size: 13px; letter-spacing: 0.24em; }
+  .hud-value { font-size: 46px; }
+  .hud-button { font-size: 13px; min-width: 58px; min-height: 46px; padding: 0 20px; }
+  .panel { max-width: 420px; }
+  .panel-title { font-size: 40px; }
+  .ready-prompt { font-size: 16px; }
+  .ready-rules { font-size: 15px; padding: 13px 24px 12px; }
+}
