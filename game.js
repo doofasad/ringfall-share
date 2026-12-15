@@ -138,22 +138,73 @@ var SPRITE_META = {
   rock: { x: 0.083, y: 0.083, w: 0.833, h: 0.833 },
   cell: { x: 0.104, y: 0.047, w: 0.792, h: 0.906 }
 };
+// ---- player ships -------------------------------------------------------
+// Three cosmetic hulls, one per run. Identical handling and identical hitbox:
+// only the picture changes. Each file is cut from its black plate and padded
+// square to the same footprint, so all three draw at exactly one size.
+var SHIP_COUNT = 3;
+for (var shi = 0; shi < SHIP_COUNT; shi += 1) {
+  SPRITE_FILES['ship' + (shi + 1)] = 'sprites/ship-' + (shi + 1) + '.webp';
+  SPRITE_META['ship' + (shi + 1)] = { x: 0, y: 0, w: 1, h: 1 };
+}
+var shipVariant = 0;
+var shipPicked = false;
+function shipKey(v) { return 'ship' + (((v || 0) % SHIP_COUNT) + 1); }
+function shipReady(v) { return spriteReady(shipKey(v)); }
+// a new run never reuses the hull the last one flew
+function chooseShip() {
+  if (!shipPicked) { shipVariant = (Math.random() * SHIP_COUNT) | 0; shipPicked = true; return; }
+  if (SHIP_COUNT < 2) return;
+  var next = shipVariant;
+  while (next === shipVariant) next = (Math.random() * SHIP_COUNT) | 0;
+  shipVariant = next;
+}
 // ---- debris pickups -----------------------------------------------------
 // Salvage on the orbits. The delivered art is drawn on black, so it is
 // composited additively: black adds nothing and the cyan glow brightens.
 // Every file is pre-cropped to its content and padded square, so its meta
 // box is the whole image and each piece fills the same footprint.
-var DEBRIS_KEYS = ['ring', 'dish', 'cell', 'sensor', 'engine', 'tank', 'thruster', 'nozzle', 'solar'];
+// the broken cyan ring is gone from this set: it is the hull of ship three
+// now, and two glowing cyan rings on the field at once is the confusion
+// these rules exist to prevent
+var DEBRIS_KEYS = ['dish', 'cell', 'sensor', 'engine', 'tank', 'thruster', 'nozzle', 'solar'];
 DEBRIS_KEYS.forEach(function (key) {
   SPRITE_FILES['debris_' + key] = 'sprites/debris-' + key + '.webp';
   SPRITE_META['debris_' + key] = { x: 0, y: 0, w: 1, h: 1 };
 });
 var sprites = {};
+// wreck pieces are the hull cut into quarters and washed toward steel. The
+// wash is baked into an offscreen canvas per quarter, because blending on the
+// live canvas would also paint the glow already sitting under the piece.
+var chunkCache = {};
+function buildChunkCache(key) {
+  var img = sprites[key];
+  if (!img || !img.width) return;
+  for (var i = 0; i < 4; i += 1) {
+    var r = shipChunkRect(i);
+    var cw = Math.round(r.w * img.width);
+    var ch = Math.round(r.h * img.height);
+    var cv = document.createElement('canvas');
+    cv.width = cw;
+    cv.height = ch;
+    var c2 = cv.getContext('2d');
+    c2.drawImage(img, r.x * img.width, r.y * img.height, cw, ch, 0, 0, cw, ch);
+    c2.globalCompositeOperation = 'source-atop';
+    c2.fillStyle = 'rgba(126, 168, 190, 0.5)';
+    c2.fillRect(0, 0, cw, ch);
+    chunkCache[key + '|' + i] = cv;
+  }
+}
 function loadSprites() {
   if (!USE_SPRITES) return;
   Object.keys(SPRITE_FILES).forEach(function (key) {
     var img = new Image();
-    img.onload = function () { if (img.naturalWidth > 0) sprites[key] = img; };
+    img.onload = function () {
+      if (img.naturalWidth > 0) {
+        sprites[key] = img;
+        if (key.indexOf('ship') === 0) buildChunkCache(key);
+      }
+    };
     img.onerror = function () { delete sprites[key]; };
     img.src = SPRITE_FILES[key];
   });
@@ -208,6 +259,8 @@ var shards = [];
 var orbs = [];
 var particles = [];
 var debris = [];
+var wreckChunks = [];
+var wreckSalvage = [];
 var floaters = [];
 
 var nextGateAngle = 0;
@@ -422,6 +475,93 @@ function updateDebris(dt) {
   debris = debris.filter(function (d) { return d.life > 0; });
 }
 
+// ---- wreckage ------------------------------------------------------------
+// A crash cuts the ship into four chunks that fly apart for a beat. Two of
+// them stay behind as salvage on the orbit where it died, collectible exactly
+// like the found debris. Capped, so the field remembers the last few attempts
+// and not every one. Session only: nothing here touches storage.
+var WRECK_CAP = 8;
+var WRECK_FADE = 1.5;
+function shipChunkRect(index) {
+  return { x: (index % 2) * 0.5, y: ((index / 2) | 0) * 0.5, w: 0.5, h: 0.5 };
+}
+// draws a quarter of the hull sprite. The wreck is cooled toward steel so a
+// piece of your own ship stays in the collectible palette, never the hazard one
+function drawShipChunk(variant, index, cx, cy, size, rot, alpha) {
+  var key = shipReady(variant) ? shipKey(variant) : null;
+  if (!key) return false;
+  var img = sprites[key];
+  var baked = chunkCache[key + '|' + index];
+  var srcW = baked ? baked.width : Math.round(shipChunkRect(index).w * img.width);
+  var srcH = baked ? baked.height : Math.round(shipChunkRect(index).h * img.height);
+  var sc = size / Math.max(srcW, srcH);
+  var dw = srcW * sc;
+  var dh = srcH * sc;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.rotate(rot);
+  if (baked) {
+    ctx.drawImage(baked, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    var r = shipChunkRect(index);
+    ctx.drawImage(img, r.x * img.width, r.y * img.height, srcW, srcH, -dw / 2, -dh / 2, dw, dh);
+  }
+  ctx.restore();
+  return true;
+}
+function spawnWreck(x, y, angle, ringFracAtDeath) {
+  var base = Math.atan2(y - centre().y, x - centre().x);
+  for (var i = 0; i < 4; i += 1) {
+    var a = base + (i - 1.5) * 0.52;
+    var v = 90 + Math.random() * 120;
+    var life = 0.72 + Math.random() * 0.26;
+    wreckChunks.push({
+      x: x, y: y,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      rot: Math.random() * TAU,
+      vr: (Math.random() - 0.5) * 9,
+      life: life, maxLife: life,
+      index: i,
+      variant: shipVariant
+    });
+  }
+  // nose and tail survive as salvage, sitting where the ship came apart
+  var keep = [0, 3];
+  var ring = ringFracAtDeath < 0.5 ? 0 : 1;
+  for (var k = 0; k < keep.length; k += 1) {
+    wreckSalvage.push({
+      angle: angle + (k === 0 ? -0.05 : 0.05),
+      ring: ring,
+      index: keep[k],
+      variant: shipVariant,
+      seed: Math.random() * TAU,
+      // slow, one direction per piece, like the found debris
+      drift: (Math.random() < 0.5 ? -1 : 1) * (0.00016 + Math.random() * 0.00012),
+      fade: 1
+    });
+  }
+}
+function updateWreck(dt) {
+  var drag = Math.max(0, 1 - 1.5 * dt);
+  wreckChunks.forEach(function (c) {
+    c.life -= dt;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.vx *= drag;
+    c.vy *= drag;
+    c.rot += c.vr * dt;
+  });
+  wreckChunks = wreckChunks.filter(function (c) { return c.life > 0; });
+  // over the cap the oldest pieces fade out rather than vanish
+  var over = wreckSalvage.length - WRECK_CAP;
+  wreckSalvage.forEach(function (w, i) {
+    if (i < over) w.fade = Math.max(0, w.fade - dt / WRECK_FADE);
+    else if (w.fade < 1) w.fade = Math.min(1, w.fade + dt / WRECK_FADE);
+  });
+  wreckSalvage = wreckSalvage.filter(function (w) { return w.fade > 0; });
+}
+
 // ---- HUD / overlays (DOM) ----
 var lastPunchScore = 0;
 function pushHud(force) {
@@ -547,6 +687,7 @@ function resetWorld(toPhase) {
   orbs = [];
   particles = [];
   debris = [];
+  wreckChunks = [];
   floaters = [];
   lastBlocked = 0;
   blockedRunLength = 0;
@@ -571,6 +712,7 @@ function startGame() {
   pushHud(true);
 }
 function restartRun() {
+  chooseShip();
   resetWorld('playing');
   ensureAudio();
   resumeAudio();
@@ -599,6 +741,7 @@ function endGame() {
   burst(p.x, p.y, '#ffb35c', 26, 190, 0.7, 4);
   burst(p.x, p.y, '#ffffff', 12, 120, 0.5, 3);
   spawnDebris(p.x, p.y);
+  spawnWreck(p.x, p.y, probeAngle, ringFrac);
   addFloater(p.x, p.y - Math.max(58, unit() * 0.075), 'CRASHED', '#ffb35c');
   sfxCrash();
   shakeT = 0.42;
@@ -702,6 +845,25 @@ function update(dt) {
     }
   }
 
+  for (var wsi = 0; wsi < wreckSalvage.length; wsi += 1) {
+    var wrk = wreckSalvage[wsi];
+    if (wrk.fade <= 0) continue;
+    var wp = ringPos(wrk.angle, wrk.ring);
+    var wdx = wp.x - probeP.x;
+    var wdy = wp.y - probeP.y;
+    if (Math.sqrt(wdx * wdx + wdy * wdy) < collectDist) {
+      wrk.fade = 0;
+      streak += 1;
+      maxStreak = Math.max(maxStreak, streak);
+      streakTimer = 3.5;
+      var wpts = 25 * multiplier();
+      scoreFloat += wpts;
+      addFloater(wp.x, wp.y - Math.max(38, unit() * 0.046), '+' + wpts, '#7df0d4');
+      burst(wp.x, wp.y, '#7df0d4', 12, 120, 0.45, 3.5);
+      sfxOrb(streak);
+    }
+  }
+
   for (var si2 = 0; si2 < shards.length; si2 += 1) {
     var shard = shards[si2];
     var sp = ringPos(shard.angle, shard.ring);
@@ -730,11 +892,71 @@ function update(dt) {
   shards = shards.filter(function (s) { return probeAngle - s.angle < 0.7; });
   orbs = orbs.filter(function (o) { return !o.taken && probeAngle - o.angle < 0.7; });
   updateParticles(dt);
+  updateWreck(dt);
   updateFloaters(dt);
   pushHud(false);
 }
 
 // ---- rendering (all shapes drawn in code; no images) ----
+// The engine trail: short, bright, and the only one in the frame, so the eye
+// finds the player before it parses a silhouette.
+function drawEngineTrail(p, tx, ty, pr, flicker, now) {
+  var nx = -ty;
+  var ny = tx;
+  function pt(along, side) { return { x: p.x + tx * along + nx * side, y: p.y + ty * along + ny * side }; }
+  var back = -pr * 0.90;
+  var midA = back - pr * 0.85 * flicker;
+  var tipA = back - pr * 2.75 * flicker;
+  var l1 = pt(back, pr * 0.30);
+  var r1 = pt(back, -pr * 0.30);
+  var lm = pt(midA, pr * 0.36);
+  var rm = pt(midA, -pr * 0.36);
+  var tip = pt(tipA, 0);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(l1.x, l1.y);
+  ctx.quadraticCurveTo(lm.x, lm.y, tip.x, tip.y);
+  ctx.quadraticCurveTo(rm.x, rm.y, r1.x, r1.y);
+  ctx.closePath();
+  var plume = ctx.createLinearGradient(l1.x, l1.y, tip.x, tip.y);
+  plume.addColorStop(0, 'rgba(224, 252, 255, 1)');
+  plume.addColorStop(0.35, 'rgba(140, 230, 255, 0.70)');
+  plume.addColorStop(0.72, 'rgba(96, 196, 255, 0.28)');
+  plume.addColorStop(1, 'rgba(90, 190, 255, 0)');
+  ctx.fillStyle = plume;
+  ctx.shadowColor = 'rgba(120, 225, 255, 0.9)';
+  ctx.shadowBlur = 12;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  // hot core, and the burn right on the nozzle so the streak has an anchor
+  var cl = pt(back, pr * 0.15);
+  var cr = pt(back, -pr * 0.15);
+  var cm = pt(midA, pr * 0.13);
+  var cml = pt(midA, -pr * 0.13);
+  var ct = pt(back - pr * 1.35 * flicker, 0);
+  ctx.beginPath();
+  ctx.moveTo(cl.x, cl.y);
+  ctx.quadraticCurveTo(cm.x, cm.y, ct.x, ct.y);
+  ctx.quadraticCurveTo(cml.x, cml.y, cr.x, cr.y);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.97)';
+  ctx.fill();
+  var burn = pt(back, 0);
+  ctx.beginPath();
+  ctx.arc(burn.x, burn.y, pr * 0.26, 0, TAU);
+  ctx.fillStyle = 'rgba(255, 255, 255, 1)';
+  ctx.fill();
+  // sparks shed off the plume
+  for (var si = 1; si <= 3; si += 1) {
+    var jitter = Math.sin(now / 95 + si * 2.1) * pr * 0.15;
+    var sp = pt(back - pr * (0.45 + si * 0.4) * flicker, jitter);
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, Math.max(0.8, pr * (0.10 - si * 0.02)), 0, TAU);
+    ctx.fillStyle = 'rgba(190, 245, 255, ' + (0.72 - si * 0.17).toFixed(2) + ')';
+    ctx.fill();
+  }
+  ctx.restore();
+}
 function drawRingTrack(radius, active) {
   var c = centre();
   var u = unit();
@@ -1323,6 +1545,28 @@ function render() {
     ctx.restore();
   }
 
+  // salvage left by crashed ships: the same cyan glow as the found debris, so
+  // a piece of your own hull reads as something to collect, never as a rock
+  for (var wri = 0; wri < wreckSalvage.length; wri += 1) {
+    var wrec = wreckSalvage[wri];
+    if (wrec.fade <= 0) continue;
+    var wpos = ringPos(wrec.angle + attractSpin, wrec.ring);
+    ctx.save();
+    ctx.globalAlpha = wrec.fade;
+    var wGlowR = orbR * 2.9;
+    var wGlow = ctx.createRadialGradient(wpos.x, wpos.y, 0, wpos.x, wpos.y, wGlowR);
+    wGlow.addColorStop(0, 'rgba(120, 238, 252, 0.42)');
+    wGlow.addColorStop(0.45, 'rgba(94, 234, 212, 0.18)');
+    wGlow.addColorStop(1, 'rgba(94, 234, 212, 0)');
+    ctx.beginPath();
+    ctx.arc(wpos.x, wpos.y, wGlowR, 0, TAU);
+    ctx.fillStyle = wGlow;
+    ctx.fill();
+    var wSpin = wrec.seed + (phase === 'paused' ? 0 : wrec.drift * now);
+    drawShipChunk(wrec.variant, wrec.index, wpos.x, wpos.y, orbR * 3.0, wSpin, 0.95);
+    ctx.restore();
+  }
+
   // asteroid rocks (hazard), irregular and tumbling
   for (var rki = 0; rki < shards.length; rki += 1) {
     var shard = shards[rki];
@@ -1341,8 +1585,8 @@ function render() {
       ctx.translate(rp.x, rp.y);
       ctx.rotate(tumble);
       if (shard.close) {
-        ctx.shadowColor = 'rgba(255, 120, 50, 0.85)';
-        ctx.shadowBlur = 16;
+        ctx.shadowColor = 'rgba(226, 120, 62, 0.62)';
+        ctx.shadowBlur = 12;
       }
       drawSprite('rock', 0, 0, rockD, 'width');
       // the texture turns, the light does not: undo the tumble, then lay a
@@ -1352,9 +1596,11 @@ function render() {
       ctx.arc(0, 0, rockD * 0.5, 0, TAU);
       ctx.clip();
       var rockLit = ctx.createLinearGradient(-rockD * 0.42, -rockD * 0.46, rockD * 0.36, rockD * 0.40);
-      rockLit.addColorStop(0, 'rgba(255,255,255,1)');
-      rockLit.addColorStop(0.55, 'rgba(230,224,238,1)');
-      rockLit.addColorStop(1, 'rgba(122,114,146,1)');
+      // dimmed and cooled one step, so the only bright warm thing on the
+      // field is the player's own hull
+      rockLit.addColorStop(0, 'rgba(212,204,220,1)');
+      rockLit.addColorStop(0.55, 'rgba(164,154,176,1)');
+      rockLit.addColorStop(1, 'rgba(86,80,106,1)');
       ctx.globalCompositeOperation = 'multiply';
       ctx.fillStyle = rockLit;
       ctx.fillRect(-rockD, -rockD, rockD * 2, rockD * 2);
@@ -1394,13 +1640,13 @@ function render() {
     };
     var rockGrad = ctx.createRadialGradient(rockLightLocal.x, rockLightLocal.y, sizePx * 0.12, rp.x, rp.y, sizePx * 0.98);
     if (shard.close) {
-      rockGrad.addColorStop(0, '#ffd9a8');
-      rockGrad.addColorStop(0.55, '#b98a68');
-      rockGrad.addColorStop(1, '#5a2e22');
+      rockGrad.addColorStop(0, '#dcb894');
+      rockGrad.addColorStop(0.55, '#96705a');
+      rockGrad.addColorStop(1, '#452620');
     } else {
-      rockGrad.addColorStop(0, '#e8c39a');
-      rockGrad.addColorStop(0.55, '#9a7b63');
-      rockGrad.addColorStop(1, '#4a3428');
+      rockGrad.addColorStop(0, '#c2a184');
+      rockGrad.addColorStop(0.55, '#7c6453');
+      rockGrad.addColorStop(1, '#382820');
     }
     ctx.fillStyle = rockGrad;
     ctx.shadowColor = shard.close ? 'rgba(255, 120, 50, 0.85)' : 'rgba(255, 90, 40, 0.6)';
@@ -1533,6 +1779,13 @@ function render() {
     ctx.restore();
   }
 
+  // the four chunks the hull breaks into, flying apart for a beat
+  for (var wci = 0; wci < wreckChunks.length; wci += 1) {
+    var wch = wreckChunks[wci];
+    var wcalpha = clamp(wch.life / wch.maxLife, 0, 1);
+    drawShipChunk(wch.variant, wch.index, wch.x, wch.y, probeRadius() * 3.4, wch.rot, wcalpha);
+  }
+
   // probe: small ship oriented along the orbit tangent, engine flame behind
   if (probeAlive) {
     var dispA = probeAngle + attractSpin;
@@ -1543,7 +1796,17 @@ function render() {
     var rx = Math.cos(dispA);
     var ry = Math.sin(dispA);
     function at(along, side) { return { x: sp2.x + tx * along + rx * side, y: sp2.y + ty * along + ry * side }; }
-    if (spriteReady('ship')) {
+    if (shipReady(shipVariant)) {
+      // the art points up, so rotate(dispA + PI) sends the image's up axis
+      // along travel; every hull is padded square, so one size fits all three
+      var sFlick = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
+      drawEngineTrail(sp2, tx, ty, pr, sFlick, now);
+      ctx.save();
+      ctx.translate(sp2.x, sp2.y);
+      ctx.rotate(dispA + Math.PI);
+      drawSprite(shipKey(shipVariant), 0, 0, pr * 2.9, 'height');
+      ctx.restore();
+    } else if (spriteReady('ship')) {
       // the art points up, so the sprite needs a quarter turn on top of the
       // tangent: rotate(dispA + PI) sends the image's up axis along travel
       var sFlicker = phase === 'paused' ? 0.9 : 0.85 + 0.3 * Math.sin(now / 45);
@@ -1989,6 +2252,7 @@ bindButton(portraitGateBtn, function () {
 
 // ---- boot: composed ready frame, then the loop ----
 resize();
+chooseShip();
 resetWorld('ready');
 portal.loading(100);
 portal.loaded();
@@ -2013,6 +2277,7 @@ function frame(now) {
     var dt = Math.min(frameDt, 0.05);
     updateParticles(dt);
     updateDebris(dt);
+    updateWreck(dt);
     updateFloaters(dt);
     if (!lostUiShown && now - crashAt >= DEATH_REVEAL_MS) revealLost();
   }
