@@ -237,14 +237,32 @@ function drawSprite(key, cx, cy, target, mode) {
 var bgGradient = null;
 var vignetteGradient = null;
 
+// The sky is a fixed field: every star keeps its place and its brightness for
+// the whole session, so nothing drifts, parallaxes or twinkles. A small
+// minority carries a flare, which is what makes the field read as sky rather
+// than as a uniform shimmer.
 var stars = [];
 for (var si = 0; si < 170; si += 1) {
-  stars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, r: 0.5 + Math.random() * 1.9, tw: Math.random() * TAU });
+  var sr = 0.5 + Math.random() * 1.9;
+  stars.push({
+    x: Math.random() * 2 - 1,
+    y: Math.random() * 2 - 1,
+    r: sr,
+    tw: Math.random() * TAU,
+    a: 0.42 + Math.random() * 0.42,
+    sp: sr > 1.05 && Math.random() < 0.13
+  });
 }
-// far layer: smaller, dimmer, slower, so the sky reads as depth rather than a wall
+// far layer: smaller and dimmer, so the sky reads as depth rather than a wall
 var farStars = [];
 for (var fsi = 0; fsi < 150; fsi += 1) {
-  farStars.push({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, r: 0.4 + Math.random() * 0.85, tw: Math.random() * TAU });
+  farStars.push({
+    x: Math.random() * 2 - 1,
+    y: Math.random() * 2 - 1,
+    r: 0.4 + Math.random() * 0.85,
+    tw: Math.random() * TAU,
+    a: 0.18 + Math.random() * 0.22
+  });
 }
 
 var probeAngle = -Math.PI / 2;
@@ -1166,10 +1184,10 @@ function render() {
   ctx.save();
   for (var fj = 0; fj < farStars.length; fj += 1) {
     var fs = farStars[fj];
-    var fx = (fs.x * 0.5 + 0.5) * viewW + Math.sin(visualTime * 0.011 + fs.tw) * 7;
-    var fy = (fs.y * 0.5 + 0.5) * viewH + Math.cos(visualTime * 0.008 + fs.tw) * 5;
+    var fx = (fs.x * 0.5 + 0.5) * viewW;
+    var fy = (fs.y * 0.5 + 0.5) * viewH;
     if (fx < -4 || fx > viewW + 4 || fy < -4 || fy > viewH + 4) continue;
-    ctx.globalAlpha = 0.20 + 0.22 * (0.5 + 0.5 * Math.sin(now / 1500 + fs.tw));
+    ctx.globalAlpha = fs.a;
     ctx.fillStyle = '#dbeafe';
     ctx.beginPath();
     ctx.arc(fx, fy, fs.r, 0, TAU);
@@ -1179,26 +1197,18 @@ function render() {
   ctx.save();
   for (var sti = 0; sti < stars.length; sti += 1) {
     var star = stars[sti];
-    var baseX = (star.x * 0.5 + 0.5) * viewW;
-    var baseY = (star.y * 0.5 + 0.5) * viewH;
-    var par = (-now / 55000) * (0.5 + star.r * 0.45);
-    var pcx = viewW / 2;
-    var pcy = viewH * 0.54;
-    var cosP = Math.cos(par);
-    var sinP = Math.sin(par);
-    var ssx = pcx + (baseX - pcx) * cosP - (baseY - pcy) * sinP + Math.sin(now / 7000 + star.tw) * star.r * 0.8;
-    var ssy = pcy + (baseX - pcx) * sinP + (baseY - pcy) * cosP + Math.cos(now / 8000 + star.tw) * star.r * 0.5;
+    var ssx = (star.x * 0.5 + 0.5) * viewW;
+    var ssy = (star.y * 0.5 + 0.5) * viewH;
     if (ssx < -6 || ssx > viewW + 6 || ssy < -6 || ssy > viewH + 6) continue;
-    var twinkle = phase === 'paused' ? 0.55 : 0.4 + 0.35 * (0.5 + 0.5 * Math.sin(now / 900 + star.tw));
     var color = starColors[Math.floor(star.tw) % starColors.length];
-    ctx.globalAlpha = twinkle;
+    ctx.globalAlpha = star.a;
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(ssx, ssy, star.r, 0, TAU);
     ctx.fill();
-    if (star.r > 1.55 && phase !== 'paused') {
+    if (star.sp) {
       var spike = star.r * 3.6;
-      ctx.globalAlpha = twinkle * 0.55;
+      ctx.globalAlpha = star.a * 0.55;
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.beginPath();
