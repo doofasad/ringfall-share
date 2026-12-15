@@ -104,16 +104,16 @@ var S={
   planets:[], probe:{x:0,y:0,vx:0,vy:0}, start:{x:0,y:0},
   enemy:null, enemyPlan:null, enemyLen:22,
   flying:false, trail:[], ghost:[], aim:null, t:0, flash:0, shake:0,
-  burst:[], hitT:0, kills:0,
+  kill:null, intro:0, kills:0,
   tut:{active:false,step:1,idle:0}
 };
 
 /* ---------- difficulty by wave ---------- */
 function holePlan(n){
-  if(n<=2) return {planets:1, orbit:0,    heavy:false, shots:3, tuck:2.40, expose:1.45, switchCovers:false, drift:0};
-  if(n<=4) return {planets:2, orbit:0.11, heavy:false, shots:3, tuck:2.90, expose:1.15, switchCovers:false, drift:0};
-  if(n<=6) return {planets:2, orbit:0.13, heavy:true,  shots:3, tuck:3.10, expose:1.00, switchCovers:true,  drift:0};
-  return       {planets:3, orbit:0.15, heavy:true,  shots:2, tuck:3.20, expose:0.90, switchCovers:true,  drift:1};
+  if(n<=1) return {planets:1, orbit:0,    heavy:false, shots:3, tuck:2.40, expose:1.45, drift:0};
+  if(n<=3) return {planets:2, orbit:0.10, heavy:false, shots:3, tuck:2.80, expose:1.30, drift:0};
+  if(n<=6) return {planets:2, orbit:0.13, heavy:true,  shots:3, tuck:3.10, expose:1.05, drift:0};
+  return       {planets:3, orbit:0.15, heavy:true,  shots:2, tuck:3.20, expose:0.92, drift:1};
 }
 
 function loadBest(){ try{ S.best=parseInt(localStorage.getItem('well.best')||'0',10)||0; }catch(e){ S.best=0; } }
@@ -127,7 +127,7 @@ function resize(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   unit=Math.min(w,h);
 }
-window.addEventListener('resize',function(){ resize(); if(S.state==='play'&&!S.flying&&!S.hitT) layout(); });
+window.addEventListener('resize',function(){ resize(); if(S.state==='play'&&!S.flying&&!S.kill) layout(); });
 window.addEventListener('orientationchange',function(){ setTimeout(resize,120); });
 
 var AC=null;
@@ -146,8 +146,21 @@ function beep(f1,f2,dur,type,vol){
 }
 
 /* ---------- the enemy ship ---------- */
-function enemyLen(){ return Math.max(20,Math.min(30,unit*0.075)); }
+function enemyLen(){ return Math.max(44,Math.min(56,unit*0.128)); }
 function shotSpeed(pow){ return 120+780*pow; }
+function hullHL(L){ return L*0.50; }
+function hullHW(L){ return Math.max(10,L*0.40); }
+
+/* hull outline, local coords, nose at +x, in units of L */
+function hullPoints(L){
+  var sp=0.42;
+  var q=[[0.50,0],[0.30,0.07],[0.17,0.10],[-0.14,sp],[-0.29,sp],[-0.34,0.15],
+         [-0.46,0.15],[-0.46,-0.15],[-0.34,-0.15],[-0.29,-sp],[-0.14,-sp],
+         [0.17,-0.10],[0.30,-0.07]];
+  var out=[];
+  for(var i=0;i<q.length;i++) out.push({x:q[i][0]*L,y:q[i][1]*L});
+  return out;
+}
 
 function planetPos(p,tt){
   if(!p.w) return {x:p.x0,y:p.y0};
@@ -164,51 +177,59 @@ function blockedBy(A,X,P,pr){
   return Math.hypot(cx-P.x,cy-P.y) < pr*0.86;
 }
 
-function coverGeom(p,phi,tt){
+/* broadside cover: the hull hides centred behind the planet and slides out sideways */
+function coverGeom(p,side,phi,tt){
   var A=S.start, P=planetPos(p,tt===undefined?0:tt);
   var dx=P.x-A.x, dy=P.y-A.y, dd=Math.hypot(dx,dy)||1;
-  var d={x:dx/dd,y:dy/dd}, tg={x:-d.y,y:d.x};
-  var dir={x:d.x*Math.cos(phi)+tg.x*Math.sin(phi), y:d.y*Math.cos(phi)+tg.y*Math.sin(phi)};
+  var d={x:dx/dd,y:dy/dd}, tg={x:-d.y*side,y:d.x*side};
+  var dir={x:tg.x*Math.cos(phi)+d.x*Math.sin(phi), y:tg.y*Math.cos(phi)+d.y*Math.sin(phi)};
   var L=enemyLen();
-  var inR=p.r*0.15, outR=p.r+L*1.55;
-  return {P:P,dir:dir,inR:inR,outR:outR,L:L,d:d,tg:tg};
+  return {P:P,dir:dir,d:d,tg:tg,L:L,inR:-p.r*0.05,outR:p.r+L*0.52};
 }
+function tuckedPoint(g){ return {x:g.P.x+g.d.x*g.inR, y:g.P.y+g.d.y*g.inR}; }
+function exposedPoint(g){ return {x:g.P.x+g.dir.x*g.outR, y:g.P.y+g.dir.y*g.outR}; }
 
-/* pick the best (planet, side, phiMax) cover spots: ship fully behind the planet */
-function coverSpots(){
-  var A=S.start, out=[];
+function onScreen(x,y,L){ return x>L*0.55 && x<w-L*0.55 && y>L*0.55 && y<h-L*0.55; }
+
+/* cover spots: planet + side where the hull is fully hidden and can slide clear on screen */
+function coverSpots(plan){
+  var A=S.start, out=[], L=enemyLen();
   for(var i=0;i<S.planets.length;i++){
     var p=S.planets[i];
+    if(p.r < L*0.42*1.08) continue;
     for(var sgn=-1;sgn<=1;sgn+=2){
+      var g=coverGeom(p,sgn,0,0);
+      var T=tuckedPoint(g), X=exposedPoint(g);
+      if(!blockedBy(A,T,g.P,p.r)) continue;
+      if(!onScreen(X.x,X.y,L)) continue;
+      if(blockedBy(A,X,g.P,p.r*0.72)) continue;
+      var clash=false;
+      for(var k=0;k<S.planets.length;k++){
+        if(k===i) continue;
+        var q=planetPos(S.planets[k],0);
+        if(Math.hypot(q.x-X.x,q.y-X.y) < q.r+L*0.60) clash=true;
+        if(Math.hypot(q.x-T.x,q.y-T.y) < q.r+L*0.60) clash=true;
+      }
+      if(clash) continue;
       var phiMax=0;
-      for(var ph=0;ph<=0.86;ph+=0.04){
-        var g=coverGeom(p,sgn*ph,0);
-        var X={x:g.P.x+g.dir.x*g.outR, y:g.P.y+g.dir.y*g.outR};
-        if(!blockedBy(A,X,g.P,p.r)) break;
-        if(X.x<14||X.x>w-14||X.y<14||X.y>h-14) break;
-        var clash=false;
-        for(var k=0;k<S.planets.length;k++){
-          if(k===i) continue;
-          var q=planetPos(S.planets[k],0);
-          if(Math.hypot(q.x-X.x,q.y-X.y) < q.r+g.L*1.1) clash=true;
+      if(plan&&plan.drift){
+        var ok=true;
+        for(var s2=-1;s2<=1;s2+=2){
+          var g2=coverGeom(p,sgn,s2*0.30,0);
+          var X2=exposedPoint(g2);
+          if(!onScreen(X2.x,X2.y,L)) ok=false;
+          if(blockedBy(A,X2,g2.P,p.r*0.72)) ok=false;
         }
-        if(clash) break;
-        phiMax=ph;
+        if(ok) phiMax=0.30;
       }
-      if(phiMax>0.001){
-        out.push({idx:i,side:sgn,phiMax:phiMax,reach:Math.hypot(p.x0-A.x,p.y0-A.y)});
-      }
+      out.push({idx:i,side:sgn,phiMax:phiMax,reach:Math.hypot(p.x0-A.x,p.y0-A.y)});
     }
   }
   return out;
 }
 
-/* ---------- solvability ---------- */
-function hullHL(L){ return L*0.80; }
-function hullHW(L){ return Math.max(8,L*0.62); }
-
 /* how many distinct flicks put the probe through the ship where it peeks out */
-function reachCount(idx,phi){
+function reachCount(idx,side,phi){
   var A=S.start, L=S.enemyLen, hw=hullHW(L), hl=hullHL(L);
   var p=S.planets[idx];
   if(!p) return 0;
@@ -228,12 +249,11 @@ function reachCount(idx,phi){
         }
         if(crash) break;
         if(x<-260||x>w+260||y<-260||y>h+260) break;
-        var g=coverGeom(p,phi,tt);
-        var ex=g.P.x+g.dir.x*g.outR, ey=g.P.y+g.dir.y*g.outR;
-        var ux=-g.dir.x, uy=-g.dir.y;
-        var al=(x-ex)*ux+(y-ey)*uy;
+        var g=coverGeom(p,side,phi,tt);
+        var X=exposedPoint(g);
+        var al=(x-X.x)*g.dir.x+(y-X.y)*g.dir.y;
         al=Math.max(-hl,Math.min(hl,al));
-        if(Math.hypot(x-(ex+ux*al),y-(ey+uy*al))<hw){ ok=true; break; }
+        if(Math.hypot(x-(X.x+g.dir.x*al),y-(X.y+g.dir.y*al))<hw){ ok=true; break; }
       }
       if(ok) cnt++;
     }
@@ -252,7 +272,8 @@ function buildPlanets(plan,anchor){
     var px=bx+side*(w*(0.10+rnd()*0.15));
     var py=by+(rnd()-0.5)*h*0.09;
     var heavy=(plan.heavy && i===plan.planets-1);
-    var pr=Math.max(19, unit*(heavy?0.075:0.055+rnd()*0.03));
+    var minR=Math.max(26,S.enemyLen*0.58);
+    var pr=Math.max(minR, unit*(heavy?0.082:0.062+rnd()*0.03));
     px=Math.max(pr+8,Math.min(w-pr-8,px));
     py=Math.max(pr+90,Math.min(h-pr-140,py));
     var ok=true;
@@ -282,23 +303,23 @@ function layout(){
   S.shots=plan.shots;
   S.start={x:w*0.5, y:h*0.87};
   S.enemyLen=enemyLen();
+  S.kill=null; S.intro=0;
 
   var best=null;
   for(var attempt=0;attempt<4;attempt++){
     var anchor={x:w*(0.30+rnd()*0.40), y:h*(0.13+rnd()*0.17)};
     buildPlanets(plan,anchor);
-    var spots=coverSpots();
+    var spots=coverSpots(plan);
     spots.sort(function(a,b){ return b.reach-a.reach; });
     var top=spots.slice(0,3);
-    for(var i=0;i<top.length;i++){
-      top[i].score=reachCount(top[i].idx,0);
-    }
+    for(var i=0;i<top.length;i++) top[i].score=reachCount(top[i].idx,top[i].side,0);
     if(plan.drift){
-      // the exit slides along the rim while it is hidden: judge the worst point of the swing
       for(var i3=0;i3<Math.min(2,spots.length);i3++){
         var dm=Math.min(0.30,spots[i3].phiMax);
-        var sA=reachCount(spots[i3].idx,dm), sB=reachCount(spots[i3].idx,-dm);
-        spots[i3].score=Math.min(spots[i3].score,sA,sB);
+        if(dm>0){
+          var sA=reachCount(spots[i3].idx,spots[i3].side,dm), sB=reachCount(spots[i3].idx,spots[i3].side,-dm);
+          spots[i3].score=Math.min(spots[i3].score,sA,sB);
+        }
       }
     }
     for(var i2=0;i2<spots.length;i2++) if(spots[i2].score===undefined) spots[i2].score=0;
@@ -314,51 +335,57 @@ function layout(){
   S.planets=best.planets;
   var spots=best.spots;
   if(!spots.length){
-    var pi=0,top=1e9;
-    for(var z=0;z<S.planets.length;z++){ if(S.planets[z].y0<top){ top=S.planets[z].y0; pi=z; } }
+    var pi=0,top2=1e9;
+    for(var z=0;z<S.planets.length;z++){ if(S.planets[z].y0<top2){ top2=S.planets[z].y0; pi=z; } }
     spots=[{idx:pi,side:1,phiMax:0,reach:0,score:0}];
   }
-  var covers=[spots[0].idx];
-  if(plan.switchCovers){
-    for(var s2=1;s2<spots.length;s2++){ if(spots[s2].idx!==covers[0]){ covers.push(spots[s2].idx); break; } }
+  // it alternates cover, longest blocked line first
+  var covers=[];
+  for(var c=0;c<spots.length&&covers.length<2;c++){
+    var seen=false;
+    for(var c2=0;c2<covers.length;c2++) if(covers[c2].idx===spots[c].idx) seen=true;
+    if(!seen) covers.push(spots[c]);
   }
-  var chosen=spots[0];
+  if(!covers.length) covers=[spots[0]];
+  var chosen=covers[0];
   S.enemyPlan={
-    tuck:plan.tuck, expose:plan.expose, drift:plan.drift, switchCovers:plan.switchCovers,
-    covers:covers, spot:chosen, spotList:spots, slide:0.16, solve:chosen.score||0
+    tuck:plan.tuck, expose:plan.expose, drift:plan.drift,
+    switchCovers:covers.length>1, covers:covers, spot:chosen, spotList:spots,
+    slide:0.22, solve:chosen.score||0
   };
   S.enemy={
     cover:chosen.idx, side:chosen.side, phiMax:Math.max(0.001,chosen.phiMax),
     driftMax:Math.min(0.30,Math.max(0.001,chosen.phiMax)),
-    phi:0, dphi:(rnd()<0.5?-1:1)*0.30, u:0, mode:'tuck', mt:plan.tuck*0.35
+    phi:0, dphi:(rnd()<0.5?-1:1)*0.30, u:0, mode:'tuck', mt:plan.tuck*0.35, ci:0
   };
 
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
-  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null; S.hitT=0;
+  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null;
 }
 
 /* ---------- enemy pose + cycle ---------- */
 function enemyPose(tt){
   var E=S.enemy; if(!E) return null;
   var p=S.planets[E.cover]; if(!p) return null;
-  var g=coverGeom(p,E.phi,tt);
-  var r=g.inR+(g.outR-g.inR)*E.u;
-  return {x:g.P.x+g.dir.x*r, y:g.P.y+g.dir.y*r, dir:g.dir, P:g.P, planet:p, u:E.u, L:g.L};
+  var g=coverGeom(p,E.side,E.phi,tt);
+  var T=tuckedPoint(g), X=exposedPoint(g), k=E.u;
+  var x=T.x+(X.x-T.x)*k, y=T.y+(X.y-T.y)*k;
+  return {x:x,y:y,dir:g.dir,P:g.P,planet:p,u:k,L:g.L,slide:Math.sin(Math.PI*k)};
 }
 
+function applyCover(spot){
+  var E=S.enemy;
+  E.cover=spot.idx; E.side=spot.side; E.phiMax=Math.max(0.001,spot.phiMax);
+  E.driftMax=Math.min(0.30,Math.max(0.001,spot.phiMax));
+  E.phi=0; E.dphi=(rnd()<0.5?-1:1)*0.30; E.u=0;
+}
+
+/* switch to the other cover, best blocked line first; it happens while hidden */
 function pickCover(){
   var E=S.enemy, pl=S.enemyPlan;
   if(!pl||pl.covers.length<2) return;
-  var others=[];
-  for(var i=0;i<pl.spotList.length;i++){
-    var s=pl.spotList[i];
-    if(s.idx!==E.cover) others.push(s);
-  }
-  if(!others.length) return;
-  var pick=others[Math.floor(rnd()*others.length)];
-  E.cover=pick.idx; E.side=pick.side; E.phiMax=Math.max(0.001,pick.phiMax);
-  E.driftMax=Math.min(0.30,Math.max(0.001,pick.phiMax));
-  E.phi=0; E.dphi=(rnd()<0.5?-1:1)*0.30; E.u=0;
+  E.ci=(E.ci+1)%pl.covers.length;
+  applyCover(pl.covers[E.ci]);
 }
 
 function enemyUpdate(dt){
@@ -366,7 +393,7 @@ function enemyUpdate(dt){
   if(!E||!pl) return;
   E.mt+=dt;
   if(E.mode==='tuck'){
-    if(pl.drift){
+    if(pl.drift&&E.phiMax>0){
       E.phi+=E.dphi*dt;
       if(Math.abs(E.phi)>=E.driftMax){ E.phi=Math.sign(E.phi)*E.driftMax; E.dphi=-E.dphi; }
     }
@@ -379,8 +406,8 @@ function enemyUpdate(dt){
     if(E.u<1) E.u=Math.min(1,E.u+dt/pl.slide);
     if(E.mt>=pl.expose){
       E.mode='tuck'; E.mt=0;
-      if(pl.switchCovers && pl.covers.length>1) pickCover();
-      else if(pl.drift){ E.dphi=(rnd()<0.5?-1:1)*0.30; }
+      if(pl.switchCovers) pickCover();
+      else if(pl.drift&&E.phiMax>0) E.dphi=(rnd()<0.5?-1:1)*0.30;
     }
   }
 }
@@ -398,7 +425,7 @@ function cycleLen(){
 }
 
 function newRun(){
-  S.state='play'; S.hole=1; S.flash=0; S.shake=0; S.burst=[]; S.hitT=0;
+  S.state='play'; S.hole=1; S.flash=0; S.shake=0; S.kill=null; S.intro=0.4;
   S.tut={active:false,step:1,idle:0};
   layout();
   elHelp.classList.remove('hide');
@@ -421,7 +448,7 @@ function runOver(){
   beep(190,45,0.5,'sawtooth',0.16); S.shake=0.5;
 }
 function nextHole(){
-  S.hole++; layout(); syncHud();
+  S.hole++; layout(); S.intro=0; syncHud();
   beep(520,1100,0.24,'sine',0.1);
   S.flash=0.6;
 }
@@ -478,19 +505,34 @@ function endShot(crashed){
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
 }
 
-function hitShip(ep){
-  S.flying=false;
-  S.kills++;
-  S.probe={x:ep.x,y:ep.y,vx:0,vy:0};
-  S.ghost=S.trail.slice(); S.trail=[];
-  for(var i=0;i<24;i++){
-    var a=rnd()*TAU, sp=50+rnd()*300;
-    S.burst.push({x:ep.x+rnd()*6-3,y:ep.y+rnd()*6-3,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
-      life:0.40+rnd()*0.55,max:0.95,hot:rnd()<0.5});
+function startKill(ep){
+  var L=ep.L, pts=hullPoints(L), ang=Math.atan2(ep.dir.y,ep.dir.x);
+  var ca=Math.cos(ang), sa=Math.sin(ang);
+  var n=7, pieces=[];
+  for(var i=0;i<n;i++){
+    var i0=Math.floor(i*pts.length/n), i1=Math.floor((i+1)*pts.length/n);
+    var poly=[], cx=0, cy=0, m=0;
+    for(var j=i0;j<=i1;j++){
+      var q=pts[j%pts.length];
+      var wx=ep.x+q.x*ca-q.y*sa, wy=ep.y+q.x*sa+q.y*ca;
+      poly.push({x:wx,y:wy}); cx+=wx; cy+=wy; m++;
+    }
+    if(m<2) continue;
+    cx/=m; cy/=m;
+    var rel=[];
+    for(var k=0;k<poly.length;k++) rel.push({x:(poly[k].x-cx)*1.3,y:(poly[k].y-cy)*1.3});
+    var dx=cx-ep.x, dy=cy-ep.y, dl=Math.hypot(dx,dy)||1;
+    var sp=60+rnd()*150;
+    pieces.push({x:cx,y:cy,vx:dx/dl*sp+(rnd()-0.5)*60,vy:dy/dl*sp+(rnd()-0.5)*60,
+                 rot:0,vrot:(rnd()-0.5)*9,poly:rel});
   }
-  S.flash=0.9; S.shake=0.38; S.hitT=0.62;
-  beep(820,150,0.26,'square',0.12);
-  beep(300,70,0.42,'sawtooth',0.10);
+  S.flying=false; S.kills++;
+  S.ghost=S.trail.slice(); S.trail=[];
+  S.probe={x:ep.x,y:ep.y,vx:0,vy:0};
+  S.kill={t:0,dur:0.70,x:ep.x,y:ep.y,pieces:pieces};
+  S.shake=0.34; S.flash=0.30;
+  beep(880,120,0.22,'square',0.13);
+  beep(260,55,0.55,'sawtooth',0.12);
 }
 
 /* ---------- input ---------- */
@@ -500,7 +542,7 @@ function down(e){
   audio();
   if(S.state==='start'){ elStart.classList.add('hide'); newRun(); return; }
   if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
-  if(S.flying||S.hitT) return;
+  if(S.flying||S.kill) return;
   var t=e.touches?e.touches[0]:e;
   drag.on=true; drag.sx=t.clientX; drag.sy=t.clientY; drag.x=t.clientX; drag.y=t.clientY;
   try{ if(e.target&&e.target.setPointerCapture&&e.pointerId!==undefined) e.target.setPointerCapture(e.pointerId); }catch(err){}
@@ -542,17 +584,22 @@ function update(dt){
   S.t+=dt;
   if(S.flash>0) S.flash=Math.max(0,S.flash-dt*1.8);
   if(S.shake>0) S.shake=Math.max(0,S.shake-dt);
-  for(var bi=S.burst.length-1;bi>=0;bi--){
-    var b=S.burst[bi];
-    b.life-=dt; if(b.life<=0){ S.burst.splice(bi,1); continue; }
-    b.x+=b.vx*dt; b.y+=b.vy*dt; b.vx*=0.965; b.vy*=0.965;
-  }
+  if(S.intro<0.40) S.intro=Math.min(0.40,S.intro+dt);
   if(S.state!=='play') return;
   tutUpdate(dt);
 
-  if(S.hitT>0){
-    S.hitT-=dt;
-    if(S.hitT<=0){ S.hitT=0; nextHole(); }
+  if(S.kill){
+    var K=S.kill; K.t+=dt;
+    var slow=K.t<0.12?0.30:1;
+    var bdt=dt*slow;
+    for(var pi2=0;pi2<K.pieces.length;pi2++){
+      var pc=K.pieces[pi2];
+      pc.x+=pc.vx*bdt; pc.y+=pc.vy*bdt;
+      pc.vx*=0.975; pc.vy*=0.975;
+      pc.rot+=pc.vrot*bdt;
+    }
+    S.shake=Math.max(S.shake,0.34*(1-K.t/K.dur));
+    if(K.t>=K.dur){ S.kill=null; nextHole(); }
     return;
   }
 
@@ -570,24 +617,15 @@ function update(dt){
       if(Math.hypot(pos.x-S.probe.x,pos.y-S.probe.y) < p.r+4){ crashed=true; break; }
     }
     if(crashed){ endShot(true); return; }
-    // enemy hull: capsule along its axis, only the part clear of the planet counts
+    // enemy hull: any part of it counts, and the planets still block everything behind them
     var ep=enemyPose(S.t);
     if(ep && ep.u>0.02){
-      var ux=-ep.dir.x, uy=-ep.dir.y;             // nose points back at its cover
       var rx=S.probe.x-ep.x, ry=S.probe.y-ep.y;
-      var along=rx*ux+ry*uy;
+      var along=rx*ep.dir.x+ry*ep.dir.y;
       var hl=hullHL(ep.L);
       along=Math.max(-hl,Math.min(hl,along));
-      var hx=ep.x+ux*along, hy=ep.y+uy*along;
-      var hw=hullHW(ep.L);
-      if(Math.hypot(S.probe.x-hx,S.probe.y-hy) < hw){
-        var clear=true;
-        for(var q2=0;q2<S.planets.length;q2++){
-          var pq=planetPos(S.planets[q2],S.t);
-          if(Math.hypot(pq.x-hx,pq.y-hy) < pq.r+1){ clear=false; break; }
-        }
-        if(clear){ hitShip(ep); return; }
-      }
+      var hx=ep.x+ep.dir.x*along, hy=ep.y+ep.dir.y*along;
+      if(Math.hypot(S.probe.x-hx,S.probe.y-hy) < hullHW(ep.L)){ startKill(ep); return; }
     }
   }
   S.trail.push({x:S.probe.x,y:S.probe.y});
@@ -617,61 +655,114 @@ function drawPlanet(p,tt){
   ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r,0,TAU); ctx.stroke();
 }
 
+function hullPath(pts){
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x,pts[0].y);
+  for(var i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y);
+  ctx.closePath();
+}
+
 function drawEnemy(tt){
-  var E=S.enemy; if(!E) return;
+  var E=S.enemy; if(!E||S.kill) return;
   var ep=enemyPose(tt); if(!ep) return;
   var L=ep.L;
-  var nose=Math.atan2(-ep.dir.y,-ep.dir.x);   // nose turned back toward its cover
+  var ang=Math.atan2(ep.dir.y,ep.dir.x);
+  var out=Math.min(1,ep.u*1.5);
   ctx.save();
-  ctx.translate(ep.x,ep.y); ctx.rotate(nose);
+  ctx.translate(ep.x,ep.y);
+  ctx.rotate(ang);
+  ctx.rotate(ep.slide*0.12*(E.side||1));
+  ctx.scale(1,1-0.26*ep.slide);
 
-  // engine flare leads the way out of cover
-  var fl=0.7+0.3*Math.sin(tt*9.5);
-  var eg=ctx.createRadialGradient(-L*0.56,0,0,-L*0.56,0,L*0.62);
-  eg.addColorStop(0,'rgba(255,222,168,'+(0.85*fl)+')');
-  eg.addColorStop(0.38,'rgba(255,140,60,'+(0.40*fl)+')');
-  eg.addColorStop(1,'rgba(255,110,40,0)');
-  ctx.fillStyle=eg;
-  ctx.beginPath(); ctx.arc(-L*0.56,0,L*0.62,0,TAU); ctx.fill();
+  var fl=0.75+0.25*Math.sin(tt*11);
+  var plume=(0.12+0.88*out)*fl;
 
-  // hull: a hard-edged dart, nothing round about it
-  ctx.beginPath();
-  ctx.moveTo(L*0.62,0);
-  ctx.lineTo(L*0.10,L*0.30);
-  ctx.lineTo(-L*0.26,L*0.24);
-  ctx.lineTo(-L*0.42,L*0.11);
-  ctx.lineTo(-L*0.42,-L*0.11);
-  ctx.lineTo(-L*0.26,-L*0.24);
-  ctx.lineTo(L*0.10,-L*0.30);
-  ctx.closePath();
-  var hg=ctx.createLinearGradient(-L*0.42,0,L*0.62,0);
-  hg.addColorStop(0,'#2c1d13');
-  hg.addColorStop(0.45,'#1d2735');
-  hg.addColorStop(1,'#151d29');
+  // engine plumes, then a soft bloom
+  for(var sg=-1;sg<=1;sg+=2){
+    var ny=sg*0.10*L;
+    var pg=ctx.createLinearGradient(-L*0.46,ny,-L*0.95,ny);
+    pg.addColorStop(0,'rgba(255,232,182,'+(0.95*plume)+')');
+    pg.addColorStop(0.40,'rgba(255,150,70,'+(0.55*plume)+')');
+    pg.addColorStop(1,'rgba(255,110,40,0)');
+    ctx.fillStyle=pg;
+    ctx.beginPath();
+    ctx.moveTo(-L*0.46,ny-L*0.055);
+    ctx.lineTo(-L*(0.78+0.12*fl),ny);
+    ctx.lineTo(-L*0.46,ny+L*0.055);
+    ctx.closePath(); ctx.fill();
+  }
+  var bg=ctx.createRadialGradient(-L*0.56,0,0,-L*0.56,0,L*0.60);
+  bg.addColorStop(0,'rgba(255,190,120,'+(0.30*plume)+')');
+  bg.addColorStop(1,'rgba(255,120,40,0)');
+  ctx.fillStyle=bg; ctx.beginPath(); ctx.arc(-L*0.56,0,L*0.60,0,TAU); ctx.fill();
+
+  var pts=hullPoints(L);
+  // dark underside, a touch lower
+  ctx.save(); ctx.translate(0,L*0.055);
+  hullPath(pts); ctx.fillStyle='#070c13'; ctx.fill(); ctx.restore();
+
+  // lit upper hull
+  hullPath(pts);
+  var hg=ctx.createLinearGradient(0,-L*0.42,0,L*0.42);
+  hg.addColorStop(0,'#4c6c8c');
+  hg.addColorStop(0.42,'#28394d');
+  hg.addColorStop(1,'#101822');
   ctx.fillStyle=hg; ctx.fill();
-  ctx.strokeStyle='rgba(255,178,110,0.24)'; ctx.lineWidth=1; ctx.stroke();
+  ctx.strokeStyle='rgba(150,200,235,0.32)'; ctx.lineWidth=0.9; ctx.stroke();
 
-  // engine nozzle at the tail
-  ctx.fillStyle='rgba(255,232,190,'+(0.70+0.30*fl)+')';
-  ctx.fillRect(-L*0.46,-L*0.075,L*0.09,L*0.15);
+  // hull plates
+  ctx.strokeStyle='rgba(6,11,18,0.55)'; ctx.lineWidth=0.9;
+  var plates=[[0.06,0.16],[-0.06,0.26],[-0.20,0.30]];
+  for(var i=0;i<plates.length;i++){
+    var px=plates[i][0]*L, hw=plates[i][1]*L;
+    ctx.beginPath(); ctx.moveTo(px,-hw); ctx.lineTo(px,hw); ctx.stroke();
+  }
 
-  // thin running light along the leading edges
+  // running lights along the leading edges
+  ctx.strokeStyle='rgba(215,242,255,0.50)'; ctx.lineWidth=1;
   ctx.beginPath();
-  ctx.moveTo(L*0.10,L*0.30); ctx.lineTo(L*0.62,0); ctx.lineTo(L*0.10,-L*0.30);
-  ctx.strokeStyle='rgba(255,240,220,0.72)'; ctx.lineWidth=1.1; ctx.stroke();
-  if((tt%1.15)<0.52){
+  ctx.moveTo(L*0.17,L*0.10); ctx.lineTo(-L*0.14,L*0.42);
+  ctx.moveTo(L*0.17,-L*0.10); ctx.lineTo(-L*0.14,-L*0.42);
+  ctx.stroke();
+
+  // cockpit slit
+  ctx.beginPath();
+  ctx.moveTo(L*0.30,0); ctx.lineTo(L*0.16,L*0.055); ctx.lineTo(L*0.16,-L*0.055);
+  ctx.closePath();
+  ctx.fillStyle='rgba(190,236,255,0.90)'; ctx.fill();
+
+  // greebles along the spine
+  ctx.fillStyle='rgba(120,165,200,0.55)';
+  ctx.fillRect(-L*0.12,-L*0.035,L*0.05,L*0.07);
+  ctx.fillRect(-L*0.20,-L*0.030,L*0.045,L*0.06);
+  ctx.fillRect(-L*0.27,-L*0.025,L*0.04,L*0.05);
+
+  // nozzles
+  ctx.fillStyle='rgba(255,226,180,'+(0.70+0.30*fl)+')';
+  ctx.fillRect(-L*0.47,-L*0.135,L*0.05,L*0.07);
+  ctx.fillRect(-L*0.47, L*0.065,L*0.05,L*0.07);
+
+  // fin / antenna
+  ctx.strokeStyle='rgba(150,195,230,0.65)'; ctx.lineWidth=0.9;
+  ctx.beginPath(); ctx.moveTo(-L*0.30,-L*0.06); ctx.lineTo(-L*0.54,-L*0.17); ctx.stroke();
+  ctx.fillStyle='rgba(200,235,255,0.90)';
+  ctx.fillRect(-L*0.565,-L*0.185,L*0.035,L*0.035);
+
+  // wingtip lights
+  if((tt%1.1)<0.5){
     ctx.fillStyle='rgba(255,255,255,0.95)';
-    ctx.fillRect(L*0.62-1.6,-1.6,3.2,3.2);
+    ctx.fillRect(-L*0.155,L*0.40,L*0.035,L*0.035);
+    ctx.fillRect(-L*0.155,-L*0.435,L*0.035,L*0.035);
   }
   ctx.restore();
 }
 
-/* faint warm bloom on the planet's far rim while the ship is tucked */
+/* warm bloom on the rim it will come out of, so the cover is findable */
 function drawCoverHint(tt){
-  var E=S.enemy; if(!E||E.u>0.35) return;
+  var E=S.enemy; if(!E||E.u>0.35||S.kill) return;
   var p=S.planets[E.cover]; if(!p) return;
   var pos=planetPos(p,S.t);
-  var g=coverGeom(p,E.phi,S.t);
+  var g=coverGeom(p,E.side,E.phi,S.t);
   var hx=pos.x+g.dir.x*p.r*0.92, hy=pos.y+g.dir.y*p.r*0.92;
   var a=0.20+0.07*Math.sin(tt*1.9);
   var grad=ctx.createRadialGradient(hx,hy,0,hx,hy,p.r*1.05);
@@ -695,20 +786,55 @@ function draw(){
     ctx.fillRect(sx,sy,1.3,1.3);
   }
 
-  // ship first, so its cover really covers it
-  drawEnemy(S.t);
+  var introA=Math.min(1,S.intro/0.40);
+  ctx.save(); ctx.globalAlpha=introA;
   for(var p=0;p<S.planets.length;p++) drawPlanet(S.planets[p],S.t);
+  // the ship draws over the sky but never over a planet: the discs are cut out of the clip
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0,0,w,h);
+  for(var cp=0;cp<S.planets.length;cp++){
+    var cq=planetPos(S.planets[cp],S.t);
+    ctx.moveTo(cq.x+cq.r,cq.y);
+    ctx.arc(cq.x,cq.y,cq.r+0.6,0,TAU);
+  }
+  ctx.clip('evenodd');
+  drawEnemy(S.t);
+  ctx.restore();
   drawCoverHint(S.t);
+  ctx.restore();
 
-  // debris
-  for(var b=0;b<S.burst.length;b++){
-    var q=S.burst[b], k=Math.max(0,q.life/q.max);
-    ctx.strokeStyle = q.hot? 'rgba(255,244,225,'+(0.9*k)+')' : 'rgba(255,150,70,'+(0.85*k)+')';
-    ctx.lineWidth=1.6;
-    ctx.beginPath();
-    ctx.moveTo(q.x,q.y);
-    ctx.lineTo(q.x-q.vx*0.03,q.y-q.vy*0.03);
-    ctx.stroke();
+  // the kill
+  if(S.kill){
+    var K=S.kill, kt=K.t/K.dur;
+    if(K.t<0.55){
+      var rr=8+210*Math.pow(K.t/0.55,0.55);
+      ctx.strokeStyle='rgba(255,242,224,'+(0.75*(1-K.t/0.55))+')';
+      ctx.lineWidth=1.6;
+      ctx.beginPath(); ctx.arc(K.x,K.y,rr,0,TAU); ctx.stroke();
+    }
+    for(var pi=0;pi<K.pieces.length;pi++){
+      var pc=K.pieces[pi];
+      var al=Math.max(0,1-kt*0.85);
+      ctx.save();
+      ctx.translate(pc.x,pc.y); ctx.rotate(pc.rot);
+      ctx.beginPath(); ctx.moveTo(pc.poly[0].x,pc.poly[0].y);
+      for(var pj=1;pj<pc.poly.length;pj++) ctx.lineTo(pc.poly[pj].x,pc.poly[pj].y);
+      ctx.closePath();
+      ctx.fillStyle='rgba(84,116,150,'+(0.95*al)+')'; ctx.fill();
+      ctx.strokeStyle='rgba(255,205,150,'+(0.8*al)+')'; ctx.lineWidth=1.6; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-pc.vx*0.05,-pc.vy*0.05);
+      ctx.strokeStyle='rgba(255,176,104,'+(0.45*al)+')'; ctx.lineWidth=1.5; ctx.stroke();
+      ctx.restore();
+    }
+    if(K.t<0.11){
+      var fa=1-K.t/0.11, fr=18+130*(K.t/0.11);
+      var fg=ctx.createRadialGradient(K.x,K.y,0,K.x,K.y,fr);
+      fg.addColorStop(0,'rgba(255,255,255,'+fa+')');
+      fg.addColorStop(0.45,'rgba(255,242,222,'+(0.55*fa)+')');
+      fg.addColorStop(1,'rgba(255,220,180,0)');
+      ctx.fillStyle=fg; ctx.beginPath(); ctx.arc(K.x,K.y,fr,0,TAU); ctx.fill();
+    }
   }
 
   if(S.ghost.length>1){
@@ -729,7 +855,7 @@ function draw(){
   ctx.strokeStyle='rgba(140,200,235,0.35)'; ctx.lineWidth=1.4;
   ctx.beginPath(); ctx.arc(S.start.x,S.start.y,9,0,TAU); ctx.stroke();
 
-  if(!S.flying && S.state==='play' && !S.hitT){
+  if(!S.flying && S.state==='play' && !S.kill){
     var pp=0.5+0.5*Math.sin(S.t*3.4);
     var rg=ctx.createRadialGradient(S.probe.x,S.probe.y,0,S.probe.x,S.probe.y,16);
     rg.addColorStop(0,'rgba(190,250,255,0.85)');
@@ -738,7 +864,7 @@ function draw(){
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,16,0,TAU); ctx.fill();
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5.2+pp*0.7,0,TAU); ctx.fill();
-  } else if(S.flying || S.hitT){
+  } else if(S.flying){
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5,0,TAU); ctx.fill();
   }
@@ -797,7 +923,7 @@ function sim(ang,pow,phase){
   if(!S.enemyPlan) return false;
   var k0=S.kills;
   setPhase(phase);
-  S.state='play'; S.tut.active=false; S.hitT=0; S.flying=true; S.shots=99;
+  S.state='play'; S.tut.active=false; S.kill=null; S.flying=true; S.shots=99;
   var sp=shotSpeed(pow);
   S.probe={x:S.start.x,y:S.start.y,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp};
   S.trail=[]; S.ghost=[];
