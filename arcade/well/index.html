@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#04060a">
+<meta name="theme-color" content="#02040a">
 <title>Well</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
+html,body{margin:0;padding:0;height:100%;background:#02040a;overflow:hidden;
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#cfe9f5}
-#c{display:block;width:100%;height:100%}
+#c{display:block;width:100%;height:100%;touch-action:none;overscroll-behavior:none}
 .hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 16px) 20px 0;
   display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:3;
   font-variant-numeric:tabular-nums;text-transform:uppercase}
@@ -18,10 +18,10 @@ html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
 .hud .val{font-size:22px;font-weight:600;letter-spacing:.04em;color:#e8fbff}
 .card{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-align:center;padding:32px 26px;z-index:5;
-  background:radial-gradient(120% 80% at 50% 42%,rgba(6,14,24,.62),rgba(2,4,8,.95))}
+  background:radial-gradient(120% 80% at 50% 42%,rgba(6,12,22,.62),rgba(1,2,6,.95))}
 .hide{display:none}
 h1{font-size:32px;letter-spacing:.42em;margin:0 0 10px .42em;font-weight:700;color:#e8fbff;
-  text-shadow:0 0 24px rgba(90,220,255,.55)}
+  text-shadow:0 0 24px rgba(255,190,120,.35)}
 .sub{font-size:13px;line-height:1.6;color:#87aec1;max-width:290px;margin:0 0 24px}
 .rules{font-size:15px;line-height:1.7;color:#d5ecf7;max-width:300px;margin:0}
 .rules b{color:#7fe6ff;font-weight:600}
@@ -33,6 +33,15 @@ h1{font-size:32px;letter-spacing:.42em;margin:0 0 10px .42em;font-weight:700;col
 .score{font-size:46px;font-weight:600;margin:0;color:#e8fbff}
 .hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);text-align:center;
   font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#4d7183;pointer-events:none;z-index:3}
+.tut{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 58px);z-index:6;
+  background:rgba(7,14,24,.88);border:1px solid rgba(255,190,120,.30);border-radius:14px;
+  padding:13px 16px 14px;text-align:center;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.tut .step{font-size:9px;letter-spacing:.24em;text-transform:uppercase;color:#7d6a55;margin-bottom:6px}
+.tut .txt{font-size:15px;line-height:1.4;color:#f4ece0}
+.help{position:fixed;right:14px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);width:36px;height:36px;
+  border-radius:50%;border:1px solid rgba(255,190,120,.28);background:rgba(7,14,24,.72);color:#ffcf9a;
+  font-size:16px;line-height:1;z-index:7;font-family:inherit;padding:0;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
 </style>
 </head>
 <body>
@@ -43,10 +52,16 @@ h1{font-size:32px;letter-spacing:.42em;margin:0 0 10px .42em;font-weight:700;col
 </div>
 <div class="hint" id="hint">Drag back from the probe, release to fire</div>
 
+<div class="tut hide" id="tut">
+  <div class="step" id="tutstep">1 / 2</div>
+  <div class="txt" id="tuttext"></div>
+</div>
+<button class="help hide" id="help" type="button" aria-label="Replay tutorial">?</button>
+
 <div class="card" id="start">
   <h1>WELL</h1>
   <div class="sub">One flick per shot. The planets do the steering.</div>
-  <div class="rules"><b>Drag back</b> to aim, release to fire.<br>Curve the probe into the ring.</div>
+  <div class="rules"><b>Drag back</b> to aim, release to fire.<br>Fall into the hole.</div>
   <div class="best" id="bestStart"></div>
   <div class="go">Tap to start</div>
 </div>
@@ -66,14 +81,27 @@ var elHole=document.getElementById('hole'), elShots=document.getElementById('sho
 var elStart=document.getElementById('start'), elOver=document.getElementById('over');
 var elBestStart=document.getElementById('bestStart'), elBestEnd=document.getElementById('bestEnd');
 var elFinal=document.getElementById('finalScore'), elHint=document.getElementById('hint');
+var elTut=document.getElementById('tut'), elTutStep=document.getElementById('tutstep');
+var elTutText=document.getElementById('tuttext'), elHelp=document.getElementById('help');
 var TAU=Math.PI*2;
 
 var w=0,h=0,dpr=1,unit=390;
 var S={
   state:'start', hole:1, shots:3, best:0,
-  planets:[], probe:{x:0,y:0,vx:0,vy:0}, start:{x:0,y:0}, target:{x:0,y:0,r:34},
-  flying:false, trail:[], ghost:[], aim:null, t:0, flash:0, shake:0, dead:0, won:0
+  planets:[], probe:{x:0,y:0,vx:0,vy:0}, start:{x:0,y:0},
+  target:{x:0,y:0,r:44,coreR:22},
+  flying:false, trail:[], ghost:[], aim:null, t:0, flash:0, shake:0,
+  capture:null, holePulse:0,
+  tut:{active:false,step:1,idle:0}
 };
+
+/* ---------- difficulty by hole ---------- */
+function holePlan(n){
+  if(n<=2) return {planets:1, orbit:0,    heavy:false, capScale:1,    shots:3};
+  if(n<=4) return {planets:2, orbit:0.11, heavy:false, capScale:1,    shots:3};
+  if(n<=6) return {planets:2, orbit:0.14, heavy:true,  capScale:0.88, shots:3};
+  return       {planets:3, orbit:0.16, heavy:true,  capScale:0.85, shots:2};
+}
 
 function loadBest(){ try{ S.best=parseInt(localStorage.getItem('well.best')||'0',10)||0; }catch(e){ S.best=0; } }
 function saveBest(){ try{ localStorage.setItem('well.best',String(S.best)); }catch(e){} }
@@ -106,37 +134,67 @@ function beep(f1,f2,dur,type,vol){
 
 /* ---------- hole layout ---------- */
 function layout(){
-  S.start={x:w*0.5, y:h*0.85};
-  var tn=Math.min(3, 1+Math.floor((S.hole-1)/2));
+  var plan=holePlan(S.hole);
+  S.shots=plan.shots;
+  S.start={x:w*0.5, y:h*0.87};
+  var coreR=Math.max(19, unit*0.056)*plan.capScale;
+  S.target={
+    x:w*(0.30+Math.random()*0.40),
+    y:h*(0.13+Math.random()*0.17),
+    coreR:coreR,
+    r:coreR*2.05
+  };
   S.planets=[];
-  S.target={x:w*(0.28+Math.random()*0.44), y:h*(0.14+Math.random()*0.20), r:Math.max(32,unit*0.105)};
-  // planets sit between start and target, offset sideways so the path has to bend
-  for(var i=0;i<tn;i++){
-    var f=(i+1)/(tn+1);
+  for(var i=0;i<plan.planets;i++){
+    var f=(i+1)/(plan.planets+1);
     var bx=S.start.x+(S.target.x-S.start.x)*f;
     var by=S.start.y+(S.target.y-S.start.y)*f;
     var side=(i%2===0?1:-1);
-    var px=bx+side*(w*(0.10+Math.random()*0.16));
-    var py=by+(Math.random()-0.5)*h*0.10;
-    var pr=Math.max(20, unit*(0.055+Math.random()*0.045));
+    var px=bx+side*(w*(0.10+Math.random()*0.15));
+    var py=by+(Math.random()-0.5)*h*0.09;
+    var heavy=(plan.heavy && i===plan.planets-1);
+    var pr=Math.max(19, unit*(heavy?0.075:0.055+Math.random()*0.03));
     px=Math.max(pr+8,Math.min(w-pr-8,px));
-    py=Math.max(pr+70,Math.min(h-pr-120,py));
+    py=Math.max(pr+90,Math.min(h-pr-140,py));
     var ok=true;
     for(var k=0;k<S.planets.length;k++){
       var q=S.planets[k];
-      if(Math.hypot(q.x-px,q.y-py) < q.r+pr+unit*0.10) ok=false;
+      if(Math.hypot(q.x0-px,q.y0-py) < q.r+pr+unit*0.10) ok=false;
     }
     if(Math.hypot(px-S.start.x,py-S.start.y) < pr+unit*0.22) ok=false;
-    if(Math.hypot(px-S.target.x,py-S.target.y) < pr+S.target.r+unit*0.16) ok=false;
-    if(ok) S.planets.push({x:px,y:py,r:pr,pull:pr*pr*9000});
+    if(Math.hypot(px-S.target.x,py-S.target.y) < pr+S.target.r+unit*0.10) ok=false;
+    if(!ok) continue;
+    S.planets.push({
+      x0:px, y0:py, r:pr,
+      pull:pr*pr*(heavy?16000:9000),
+      heavy:heavy,
+      orbR: plan.orbit>0 ? unit*(0.05+Math.random()*0.05) : 0,
+      a0: Math.random()*TAU,
+      w: plan.orbit>0 ? plan.orbit*(Math.random()<0.5?-1:1)*(0.7+Math.random()*0.6) : 0
+    });
+  }
+  if(!S.planets.length){
+    // never leave a hole without a planet to bend round
+    S.planets.push({x0:w*0.5,y0:h*0.55,r:Math.max(20,unit*0.06),pull:Math.pow(Math.max(20,unit*0.06),2)*9000,
+      heavy:false,orbR:0,a0:0,w:0});
   }
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
-  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null;
+  S.trail=[]; S.ghost=[]; S.flying=false; S.aim=null; S.capture=null;
+}
+
+function planetPos(p, tt){
+  if(!p.w) return {x:p.x0,y:p.y0};
+  var a=p.a0+p.w*tt;
+  return {x:p.x0+p.orbR*Math.cos(a), y:p.y0+p.orbR*Math.sin(a)*0.62};
 }
 
 function newRun(){
-  S.state='play'; S.hole=1; S.shots=3; S.dead=0; S.won=0; S.flash=0; S.shake=0;
-  layout(); syncHud();
+  S.state='play'; S.hole=1; S.flash=0; S.shake=0; S.holePulse=0;
+  S.tut={active:false,step:1,idle:0};
+  layout();
+  elHelp.classList.remove('hide');
+  if(!tutDone()) tutStart();
+  syncHud();
 }
 function syncHud(){ elHole.textContent=S.hole; elShots.textContent=S.shots; }
 function showStart(){
@@ -154,17 +212,44 @@ function runOver(){
   beep(190,45,0.5,'sawtooth',0.16); S.shake=0.5;
 }
 function nextHole(){
-  S.hole++; S.shots=3; layout(); syncHud();
-  beep(620,1180,0.22,'sine',0.1);
-  S.flash=0.7;
+  S.hole++; layout(); syncHud();
+  beep(520,1100,0.24,'sine',0.1);
+  S.flash=0.6; S.holePulse=1;
+}
+
+/* ---------- tutorial ---------- */
+var TUTKEY='well.tut.v1';
+function tutDone(){ try{ return localStorage.getItem(TUTKEY)==='1'; }catch(e){ return true; } }
+function tutMark(){ try{ localStorage.setItem(TUTKEY,'1'); }catch(e){} }
+function tutText(){
+  elTutStep.textContent=S.tut.step+' / 2';
+  elTutText.textContent = S.tut.step===1 ? 'Drag back from the probe to aim.' : 'Release to fire.';
+  elTut.classList.remove('hide');
+}
+function tutStart(){
+  S.tut={active:true,step:1,idle:0};
+  S.shots=3; syncHud(); tutText();
+}
+function tutFinish(){ S.tut.active=false; tutMark(); elTut.classList.add('hide'); }
+function tutUpdate(dt){
+  var T=S.tut;
+  if(!T.active) return;
+  T.idle+=dt;
+  if(T.step===1 && S.aim && S.aim.pow>0.08){ T.step=2; T.idle=0; tutText(); }
+  else if(T.step===2 && S.flying){ tutFinish(); }
+}
+function replayTut(){
+  if(S.state!=='play'){ elStart.classList.add('hide'); elOver.classList.add('hide'); newRun(); return; }
+  tutStart();
 }
 
 /* ---------- physics ---------- */
-function accel(x,y){
+function accel(x,y,tt){
   var ax=0, ay=0;
   for(var i=0;i<S.planets.length;i++){
     var p=S.planets[i];
-    var dx=p.x-x, dy=p.y-y;
+    var pos=planetPos(p,tt);
+    var dx=pos.x-x, dy=pos.y-y;
     var d2=dx*dx+dy*dy;
     var d=Math.sqrt(d2)||1;
     var a=p.pull/Math.max(d2, p.r*p.r*0.5);
@@ -172,12 +257,13 @@ function accel(x,y){
   }
   return {x:ax,y:ay};
 }
+
 function endShot(crashed){
   S.flying=false;
   S.ghost=S.trail.slice();
   S.trail=[];
   S.shots--;
-  if(crashed){ S.dead=0.7; S.shake=0.45; beep(200,50,0.35,'sawtooth',0.14); }
+  if(crashed){ S.shake=0.45; beep(200,50,0.35,'sawtooth',0.14); }
   syncHud();
   if(S.shots<=0){ runOver(); return; }
   S.probe={x:S.start.x,y:S.start.y,vx:0,vy:0};
@@ -186,13 +272,14 @@ function endShot(crashed){
 /* ---------- input ---------- */
 var drag={on:false,sx:0,sy:0,x:0,y:0};
 function down(e){
-  if(e&&e.preventDefault) e.preventDefault();
+  if(e&&e.cancelable) e.preventDefault();
   audio();
   if(S.state==='start'){ elStart.classList.add('hide'); newRun(); return; }
   if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
-  if(S.flying) return;
+  if(S.flying||S.capture) return;
   var t=e.touches?e.touches[0]:e;
   drag.on=true; drag.sx=t.clientX; drag.sy=t.clientY; drag.x=t.clientX; drag.y=t.clientY;
+  try{ if(e.target&&e.target.setPointerCapture&&e.pointerId!==undefined) e.target.setPointerCapture(e.pointerId); }catch(err){}
 }
 function move(e){
   if(!drag.on) return;
@@ -200,12 +287,8 @@ function move(e){
   drag.x=t.clientX; drag.y=t.clientY;
   var dx=drag.sx-drag.x, dy=drag.sy-drag.y;
   var len=Math.hypot(dx,dy);
-  var maxLen=unit*0.5;
-  var pow=Math.min(1,len/maxLen);
-  if(len>4){
-    S.aim={dx:dx/len, dy:dy/len, pow:pow};
-    elHint.textContent='';
-  }
+  var pow=Math.min(1,len/(unit*0.5));
+  if(len>4){ S.aim={dx:dx/len, dy:dy/len, pow:pow}; elHint.textContent=''; }
 }
 function up(){
   if(!drag.on) return;
@@ -218,7 +301,7 @@ function up(){
 }
 document.addEventListener('pointerdown',down,{passive:false});
 document.addEventListener('pointermove',move,{passive:false});
-document.addEventListener('pointerup',up);
+document.addEventListener('pointerup',up,{passive:false});
 document.addEventListener('pointercancel',up);
 window.addEventListener('keydown',function(e){
   if(e.key===' '||e.key==='Enter'){
@@ -227,90 +310,199 @@ window.addEventListener('keydown',function(e){
     else if(S.state==='over'){ elOver.classList.add('hide'); newRun(); }
   }
 });
+elHelp.addEventListener('pointerdown',function(e){ e.stopPropagation(); e.preventDefault(); audio(); replayTut(); });
+elHelp.addEventListener('click',function(e){ e.stopPropagation(); });
 
 /* ---------- update ---------- */
 function update(dt){
   S.t+=dt;
   if(S.flash>0) S.flash=Math.max(0,S.flash-dt*1.8);
   if(S.shake>0) S.shake=Math.max(0,S.shake-dt);
-  if(S.dead>0) S.dead=Math.max(0,S.dead-dt*1.6);
+  if(S.holePulse>0) S.holePulse=Math.max(0,S.holePulse-dt*1.6);
   if(S.state!=='play') return;
+  tutUpdate(dt);
+
+  // capture animation: spiral in, stretch, vanish
+  if(S.capture){
+    var c=S.capture;
+    c.t+=dt;
+    var k=Math.min(1,c.t/c.dur);
+    var rr=c.r0*(1-k)*(1-k*0.35);
+    var ang=c.a0+c.spin*Math.pow(k,0.6);
+    S.probe.x=S.target.x+rr*Math.cos(ang);
+    S.probe.y=S.target.y+rr*Math.sin(ang)*0.92;
+    if(k>=1){ S.capture=null; nextHole(); }
+    return;
+  }
   if(!S.flying) return;
 
   var steps=4, hstep=dt/steps;
   for(var s=0;s<steps;s++){
-    var a=accel(S.probe.x,S.probe.y);
+    var a=accel(S.probe.x,S.probe.y,S.t);
     S.probe.vx+=a.x*hstep; S.probe.vy+=a.y*hstep;
     S.probe.x+=S.probe.vx*hstep; S.probe.y+=S.probe.vy*hstep;
-    // crash into a planet
     for(var i=0;i<S.planets.length;i++){
-      var p=S.planets[i];
-      if(Math.hypot(p.x-S.probe.x,p.y-S.probe.y) < p.r+4){ endShot(true); return; }
+      var p=S.planets[i], pos=planetPos(p,S.t);
+      if(Math.hypot(pos.x-S.probe.x,pos.y-S.probe.y) < p.r+4){ endShot(true); return; }
     }
-    // reach the ring
-    if(Math.hypot(S.target.x-S.probe.x,S.target.y-S.probe.y) < S.target.r){ nextHole(); return; }
+    var dT=Math.hypot(S.target.x-S.probe.x, S.target.y-S.probe.y);
+    if(dT < S.target.r){
+      // caught: start the spiral instead of a pop
+      S.flying=false;
+      S.capture={t:0, dur:0.72, r0:Math.max(dT,4), a0:Math.atan2(S.probe.y-S.target.y,S.probe.x-S.target.x),
+        spin:3.4};
+      S.holePulse=1;
+      beep(180,60,0.5,'sine',0.12);
+      return;
+    }
   }
   S.trail.push({x:S.probe.x,y:S.probe.y});
   if(S.trail.length>160) S.trail.shift();
   if(S.probe.x<-260||S.probe.x>w+260||S.probe.y<-260||S.probe.y>h+260) endShot(false);
 }
 
-/* ---------- draw ---------- */
+/* ---------- draw: the hole ---------- */
+function drawHole(tt){
+  var t=S.target, R=t.coreR, x=t.x, y=t.y;
+  var pulse=1+0.10*S.holePulse;
+
+  // dark well: the background near it is pulled in and dimmed
+  var well=ctx.createRadialGradient(x,y,R*0.9,x,y,R*4.6);
+  well.addColorStop(0,'rgba(0,0,0,0.92)');
+  well.addColorStop(0.42,'rgba(0,0,0,0.72)');
+  well.addColorStop(0.72,'rgba(0,0,0,0.34)');
+  well.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=well;
+  ctx.beginPath(); ctx.arc(x,y,R*4.6,0,TAU); ctx.fill();
+
+  // accretion band geometry: an ellipse seen at a low angle
+  var bandA=R*2.35, bandB=R*0.46, tilt=-0.16;
+
+  // far half of the band (behind the hole, along the top)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0,0,w,y); ctx.clip();
+  drawBand(x,y,bandA,bandB,tilt,tt,0.55);
+  ctx.restore();
+
+  // lensing arcs: light bent over the top and under the bottom
+  drawLensArc(x,y,R*1.62,R*1.12,Math.PI*1.00,Math.PI*2.00,1.0);
+  drawLensArc(x,y,R*1.62,R*1.12,Math.PI*0.00,Math.PI*1.00,0.8);
+
+  // pure black core, hard edge
+  ctx.beginPath(); ctx.arc(x,y,R*pulse,0,TAU);
+  ctx.fillStyle='#000'; ctx.fill();
+
+  // photon ring, thin and bright, a touch brighter on one side
+  ctx.save();
+  ctx.lineWidth=Math.max(1.4,R*0.075);
+  ctx.strokeStyle='rgba(255,214,170,0.55)';
+  ctx.beginPath(); ctx.arc(x,y,R*pulse+ctx.lineWidth*0.5,0,TAU); ctx.stroke();
+  var g=ctx.createLinearGradient(x-R,y-R,x+R,y+R);
+  g.addColorStop(0,'rgba(255,246,232,0.95)');
+  g.addColorStop(0.45,'rgba(255,206,150,0.55)');
+  g.addColorStop(1,'rgba(255,236,214,0.85)');
+  ctx.strokeStyle=g; ctx.lineWidth=Math.max(1,R*0.042);
+  ctx.beginPath(); ctx.arc(x,y,R*pulse+ctx.lineWidth*0.5,0,TAU); ctx.stroke();
+  ctx.restore();
+
+  // near half of the band (in front, along the bottom)
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0,y,w,h-y); ctx.clip();
+  drawBand(x,y,bandA,bandB,tilt,tt,1.0);
+  ctx.restore();
+}
+
+function drawBand(x,y,A,B,tilt,tt,alpha){
+  ctx.save();
+  ctx.translate(x,y); ctx.rotate(tilt);
+  ctx.lineCap='round';
+  // the matter itself
+  ctx.strokeStyle='rgba(255,150,70,'+(0.55*alpha)+')';
+  ctx.lineWidth=Math.max(2.2,B*0.34);
+  ctx.beginPath(); ctx.ellipse(0,0,A,B,0,0,TAU); ctx.stroke();
+  ctx.strokeStyle='rgba(255,225,180,'+(0.75*alpha)+')';
+  ctx.lineWidth=Math.max(1.1,B*0.13);
+  ctx.beginPath(); ctx.ellipse(0,0,A,B,0,0,TAU); ctx.stroke();
+  // matter in motion: bright knots travelling round the band
+  for(var i=0;i<5;i++){
+    var a=tt*(0.55+0.08*i)+i*1.26;
+    var kx=A*Math.cos(a), ky=B*Math.sin(a);
+    var br=Math.max(1.6,B*0.30)*(0.7+0.3*Math.sin(tt*3+i));
+    var kg=ctx.createRadialGradient(kx,ky,0,kx,ky,br*3.2);
+    kg.addColorStop(0,'rgba(255,236,200,'+(0.85*alpha)+')');
+    kg.addColorStop(0.4,'rgba(255,160,80,'+(0.42*alpha)+')');
+    kg.addColorStop(1,'rgba(255,120,40,0)');
+    ctx.fillStyle=kg;
+    ctx.beginPath(); ctx.arc(kx,ky,br*3.2,0,TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLensArc(x,y,rx,ry,a0,a1,alpha){
+  ctx.save();
+  ctx.strokeStyle='rgba(255,186,120,'+(0.40*alpha)+')';
+  ctx.lineWidth=Math.max(2.4,rx*0.05);
+  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,a0,a1); ctx.stroke();
+  ctx.strokeStyle='rgba(255,244,226,'+(0.80*alpha)+')';
+  ctx.lineWidth=Math.max(1.0,rx*0.017);
+  ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,a0,a1); ctx.stroke();
+  ctx.restore();
+}
+
+function drawPlanet(p,tt){
+  var pos=planetPos(p,tt);
+  var g=ctx.createRadialGradient(pos.x,pos.y,p.r*0.35,pos.x,pos.y,p.r*(p.heavy?3.4:2.3));
+  g.addColorStop(0,p.heavy?'rgba(180,140,255,0.26)':'rgba(90,140,220,0.20)');
+  g.addColorStop(1,'rgba(50,80,160,0)');
+  ctx.fillStyle=g;
+  ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r*(p.heavy?3.4:2.3),0,TAU); ctx.fill();
+  // the well ring, wider on the heavy one
+  ctx.strokeStyle=p.heavy?'rgba(190,160,255,0.28)':'rgba(120,180,255,0.16)';
+  ctx.lineWidth=1;
+  ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r*(p.heavy?2.1:1.6),0,TAU); ctx.stroke();
+  var cg=ctx.createRadialGradient(pos.x-p.r*0.35,pos.y-p.r*0.4,p.r*0.1,pos.x,pos.y,p.r);
+  cg.addColorStop(0,p.heavy?'#6b5a9c':'#3d5f8f');
+  cg.addColorStop(0.7,p.heavy?'#2b2447':'#1d2f4d');
+  cg.addColorStop(1,'#0c1220');
+  ctx.fillStyle=cg;
+  ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r,0,TAU); ctx.fill();
+  ctx.strokeStyle=p.heavy?'rgba(190,160,255,0.45)':'rgba(120,180,255,0.35)';
+  ctx.lineWidth=1.2;
+  ctx.beginPath(); ctx.arc(pos.x,pos.y,p.r,0,TAU); ctx.stroke();
+}
+
 function draw(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.fillStyle='#04060a'; ctx.fillRect(0,0,w,h);
+  ctx.fillStyle='#02040a'; ctx.fillRect(0,0,w,h);
   var shx=0,shy=0;
   if(S.shake>0){ shx=(Math.random()-0.5)*S.shake*14; shy=(Math.random()-0.5)*S.shake*14; }
   ctx.save(); ctx.translate(shx,shy);
 
   // stars
-  ctx.fillStyle='rgba(140,200,230,0.20)';
-  for(var i=0;i<30;i++) ctx.fillRect((i*151.7)%w,(i*233.3)%h,1.3,1.3);
-
-  // target ring
-  var tr=S.target, pu=0.5+0.5*Math.sin(S.t*2.2);
-  var tg=ctx.createRadialGradient(tr.x,tr.y,0,tr.x,tr.y,tr.r*2.1);
-  tg.addColorStop(0,'rgba(120,255,215,'+(0.20+0.10*pu)+')');
-  tg.addColorStop(1,'rgba(60,200,170,0)');
-  ctx.fillStyle=tg;
-  ctx.beginPath(); ctx.arc(tr.x,tr.y,tr.r*2.1,0,TAU); ctx.fill();
-  ctx.strokeStyle='rgba(150,255,225,'+(0.55+0.25*pu)+')'; ctx.lineWidth=2;
-  ctx.beginPath(); ctx.arc(tr.x,tr.y,tr.r,0,TAU); ctx.stroke();
-  ctx.strokeStyle='rgba(150,255,225,0.18)'; ctx.lineWidth=1;
-  ctx.beginPath(); ctx.arc(tr.x,tr.y,tr.r*0.55,0,TAU); ctx.stroke();
-
-  // planets
-  for(var p=0;p<S.planets.length;p++){
-    var pl=S.planets[p];
-    var pg=ctx.createRadialGradient(pl.x,pl.y,pl.r*0.4,pl.x,pl.y,pl.r*2.3);
-    pg.addColorStop(0,'rgba(90,140,220,0.22)');
-    pg.addColorStop(1,'rgba(60,100,180,0)');
-    ctx.fillStyle=pg;
-    ctx.beginPath(); ctx.arc(pl.x,pl.y,pl.r*2.3,0,TAU); ctx.fill();
-    var cg=ctx.createRadialGradient(pl.x-pl.r*0.35,pl.y-pl.r*0.4,pl.r*0.1,pl.x,pl.y,pl.r);
-    cg.addColorStop(0,'#3d5f8f');
-    cg.addColorStop(0.7,'#1d2f4d');
-    cg.addColorStop(1,'#101c2e');
-    ctx.fillStyle=cg;
-    ctx.beginPath(); ctx.arc(pl.x,pl.y,pl.r,0,TAU); ctx.fill();
-    ctx.strokeStyle='rgba(120,180,255,0.35)'; ctx.lineWidth=1.2;
-    ctx.beginPath(); ctx.arc(pl.x,pl.y,pl.r,0,TAU); ctx.stroke();
+  for(var i=0;i<34;i++){
+    var sx=(i*151.7)%w, sy=(i*233.3)%h;
+    ctx.fillStyle='rgba(150,200,235,0.22)';
+    ctx.fillRect(sx,sy,1.3,1.3);
   }
+
+  drawHole(S.t);
+
+  for(var p=0;p<S.planets.length;p++) drawPlanet(S.planets[p],S.t);
 
   // ghost of the last shot
   if(S.ghost.length>1){
     ctx.strokeStyle='rgba(120,160,200,0.16)'; ctx.lineWidth=1.2;
     ctx.beginPath(); ctx.moveTo(S.ghost[0].x,S.ghost[0].y);
-    for(var g=1;g<S.ghost.length;g++) ctx.lineTo(S.ghost[g].x,S.ghost[g].y);
+    for(var g2=1;g2<S.ghost.length;g2++) ctx.lineTo(S.ghost[g2].x,S.ghost[g2].y);
     ctx.stroke();
   }
-  // current trail
+  // live trail
   if(S.trail.length>1){
-    for(var t=1;t<S.trail.length;t++){
-      var f=t/S.trail.length;
+    for(var t2=1;t2<S.trail.length;t2++){
+      var f=t2/S.trail.length;
       ctx.strokeStyle='rgba(150,235,255,'+(0.55*f)+')';
       ctx.lineWidth=2.2*f+0.4;
-      ctx.beginPath(); ctx.moveTo(S.trail[t-1].x,S.trail[t-1].y); ctx.lineTo(S.trail[t].x,S.trail[t].y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(S.trail[t2-1].x,S.trail[t2-1].y); ctx.lineTo(S.trail[t2].x,S.trail[t2].y); ctx.stroke();
     }
   }
 
@@ -319,7 +511,17 @@ function draw(){
   ctx.beginPath(); ctx.arc(S.start.x,S.start.y,9,0,TAU); ctx.stroke();
 
   // probe
-  if(!S.flying && S.state==='play'){
+  if(S.capture){
+    var k=Math.min(1,S.capture.t/S.capture.dur);
+    var ang=Math.atan2(S.probe.y-S.target.y,S.probe.x-S.target.x)+Math.PI/2;
+    ctx.save();
+    ctx.translate(S.probe.x,S.probe.y); ctx.rotate(ang);
+    ctx.globalAlpha=Math.max(0,1-k*1.15);
+    ctx.fillStyle='#eafcff';
+    ctx.beginPath(); ctx.ellipse(0,0,10*(1+k*1.6),3.2*(1-k*0.6),0,0,TAU); ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha=1;
+  } else if(!S.flying && S.state==='play'){
     var pp=0.5+0.5*Math.sin(S.t*3.4);
     var rg=ctx.createRadialGradient(S.probe.x,S.probe.y,0,S.probe.x,S.probe.y,16);
     rg.addColorStop(0,'rgba(190,250,255,0.85)');
@@ -328,12 +530,12 @@ function draw(){
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,16,0,TAU); ctx.fill();
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5.2+pp*0.7,0,TAU); ctx.fill();
-  } else {
+  } else if(S.flying){
     ctx.fillStyle='#eafcff';
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,5,0,TAU); ctx.fill();
   }
 
-  // aim
+  // aim + preview
   if(S.aim && drag.on){
     var L=unit*(0.12+0.40*S.aim.pow);
     var ex=S.probe.x+S.aim.dx*L, ey=S.probe.y+S.aim.dy*L;
@@ -343,24 +545,33 @@ function draw(){
     ctx.setLineDash([]);
     ctx.fillStyle='rgba(127,230,255,0.95)';
     ctx.beginPath(); ctx.arc(ex,ey,4.5,0,TAU); ctx.fill();
-    // power arc
     ctx.strokeStyle='rgba(127,230,255,0.30)'; ctx.lineWidth=3;
     ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,unit*0.085,-Math.PI/2,-Math.PI/2+TAU*S.aim.pow); ctx.stroke();
-    // predicted first half second, so the gravity bend is legible before the shot
+    // predicted first half second, planets moving as they will
     var sp2=120+900*S.aim.pow;
-    var qx=S.probe.x, qy=S.probe.y, qvx=S.aim.dx*sp2, qvy=S.aim.dy*sp2, qdt=1/120;
+    var qx=S.probe.x, qy=S.probe.y, qvx=S.aim.dx*sp2, qvy=S.aim.dy*sp2, qdt=1/120, qt=S.t;
     ctx.setLineDash([3,7]);
     ctx.strokeStyle='rgba(127,230,255,0.32)'; ctx.lineWidth=1.6;
     ctx.beginPath(); ctx.moveTo(qx,qy);
     for(var qi=0;qi<64;qi++){
-      var qa=accel(qx,qy);
-      qvx+=qa.x*qdt; qvy+=qa.y*qdt; qx+=qvx*qdt; qy+=qvy*qdt;
+      var qa=accel(qx,qy,qt);
+      qvx+=qa.x*qdt; qvy+=qa.y*qdt; qx+=qvx*qdt; qy+=qvy*qdt; qt+=qdt;
       if(qi%2===0) ctx.lineTo(qx,qy);
     }
     ctx.stroke(); ctx.setLineDash([]);
+    // tutorial nudge on the probe
+    if(S.tut.active && S.tut.idle>3){
+      var na=0.3+0.3*Math.sin(S.t*5);
+      ctx.strokeStyle='rgba(190,250,255,'+na+')'; ctx.lineWidth=2.2;
+      ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,unit*0.10,0,TAU); ctx.stroke();
+    }
+  } else if(S.tut.active && S.tut.step===1 && S.tut.idle>3){
+    var nb=0.3+0.3*Math.sin(S.t*5);
+    ctx.strokeStyle='rgba(190,250,255,'+nb+')'; ctx.lineWidth=2.2;
+    ctx.beginPath(); ctx.arc(S.probe.x,S.probe.y,unit*0.10,0,TAU); ctx.stroke();
   }
 
-  if(S.flash>0){ ctx.fillStyle='rgba(150,255,225,'+(0.22*S.flash)+')'; ctx.fillRect(0,0,w,h); }
+  if(S.flash>0){ ctx.fillStyle='rgba(255,210,160,'+(0.18*S.flash)+')'; ctx.fillRect(0,0,w,h); }
   ctx.restore();
 }
 
@@ -375,7 +586,7 @@ function frame(ts){
 
 loadBest(); resize(); layout(); showStart(); syncHud();
 requestAnimationFrame(frame);
-window.__well={S:S,newRun:newRun,accel:accel,layout:layout,nextHole:nextHole};
+window.__well={S:S,newRun:newRun,accel:accel,layout:layout,nextHole:nextHole,planetPos:planetPos,holePlan:holePlan};
 })();
 </script>
 </body>
