@@ -81,6 +81,9 @@ var elFinal=document.getElementById('finalScore');
 var elTut=document.getElementById('tut'), elTutStep=document.getElementById('tutstep');
 var elTutText=document.getElementById('tuttext'), elHelp=document.getElementById('help');
 var TAU=Math.PI*2;
+// side identity: left is cool cyan-teal, right is warm amber
+var COOL={ship:'#dffcff', glow:'140,235,255', rock:'90,190,215', orb:'150,255,240', orbCore:'rgba(215,255,250,0.95)'};
+var WARM={ship:'#fff3e0', glow:'255,190,120', rock:'225,150,80', orb:'255,215,150', orbCore:'rgba(255,242,214,0.95)'};
 
 var w=0,h=0,dpr=1,cx=0,maxOff=100,shipY=0,shipR=11,dxMin=12;
 var S={
@@ -297,14 +300,14 @@ function update(dt){
 }
 
 /* ---------- draw ---------- */
-function ship(x,y,r,glow){
+function ship(x,y,r,glow,pal){
   ctx.save(); ctx.translate(x,y);
   var g=ctx.createRadialGradient(0,0,0,0,0,r*3.2);
-  g.addColorStop(0,'rgba(140,235,255,'+(glow*0.42)+')');
-  g.addColorStop(1,'rgba(70,170,255,0)');
+  g.addColorStop(0,'rgba('+pal.glow+','+(glow*0.46)+')');
+  g.addColorStop(1,'rgba('+pal.glow+',0)');
   ctx.fillStyle=g;
   ctx.beginPath(); ctx.arc(0,0,r*3.2,0,TAU); ctx.fill();
-  ctx.fillStyle='#eafcff';
+  ctx.fillStyle=pal.ship;
   ctx.beginPath();
   ctx.moveTo(0,-r*1.35); ctx.lineTo(r*0.95,r*0.95); ctx.lineTo(0,r*0.45); ctx.lineTo(-r*0.95,r*0.95);
   ctx.closePath(); ctx.fill();
@@ -313,7 +316,12 @@ function ship(x,y,r,glow){
 
 function draw(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.fillStyle='#04060a'; ctx.fillRect(0,0,w,h);
+  var bg=ctx.createLinearGradient(0,0,w,0);
+  bg.addColorStop(0,'#04141a');
+  bg.addColorStop(0.42,'#040c11');
+  bg.addColorStop(0.58,'#0d0b09');
+  bg.addColorStop(1,'#160e07');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,w,h);
   var shx=0,shy=0;
   if(S.shake>0){ shx=(Math.random()-0.5)*S.shake*16; shy=(Math.random()-0.5)*S.shake*16; }
   ctx.save(); ctx.translate(shx,shy);
@@ -325,25 +333,28 @@ function draw(){
     ctx.fillRect(st.x,st.y,st.s,st.s*1.6);
   }
 
-  // centre line
+  // centre seam: a mirror surface catching light, not a painted divider
   var lg=ctx.createLinearGradient(0,0,0,h);
-  lg.addColorStop(0,'rgba(90,220,255,0)');
-  lg.addColorStop(0.5,'rgba(90,220,255,0.30)');
-  lg.addColorStop(1,'rgba(90,220,255,0)');
-  ctx.strokeStyle=lg; ctx.lineWidth=1.4;
+  lg.addColorStop(0,'rgba(226,248,255,0)');
+  lg.addColorStop(0.28,'rgba(226,248,255,0.85)');
+  lg.addColorStop(0.72,'rgba(226,248,255,0.85)');
+  lg.addColorStop(1,'rgba(226,248,255,0)');
+  // bloom first, 3 css px
+  ctx.strokeStyle='rgba(200,235,255,0.14)';
+  ctx.lineWidth=3;
   ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,h); ctx.stroke();
-  ctx.setLineDash([2,10]);
-  ctx.strokeStyle='rgba(120,230,255,0.18)';
+  // 1 css px core
+  ctx.strokeStyle=lg; ctx.lineWidth=1;
   ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,h); ctx.stroke();
-  ctx.setLineDash([]);
 
   // rocks
   for(var i=0;i<S.rocks.length;i++){
     var r=S.rocks[i], rx=cx+r.off;
     ctx.save(); ctx.translate(rx,r.y); ctx.rotate(r.rot);
+    var rp=r.off>0?WARM:COOL;
     var rg=ctx.createRadialGradient(0,0,0,0,0,r.sz*2.2);
-    rg.addColorStop(0,'rgba(255,150,70,0.28)');
-    rg.addColorStop(1,'rgba(200,90,30,0)');
+    rg.addColorStop(0,'rgba('+rp.rock+',0.22)');
+    rg.addColorStop(1,'rgba('+rp.rock+',0)');
     ctx.fillStyle=rg;
     ctx.beginPath(); ctx.arc(0,0,r.sz*2.2,0,TAU); ctx.fill();
     ctx.beginPath();
@@ -353,9 +364,9 @@ function draw(){
       else ctx.lineTo(rr*Math.cos(ang),rr*Math.sin(ang));
     }
     ctx.closePath();
-    ctx.fillStyle='#3a2418';
+    ctx.fillStyle='#1a1410';
     ctx.fill();
-    ctx.strokeStyle='rgba(255,160,90,0.85)'; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.strokeStyle='rgba('+rp.rock+',0.70)'; ctx.lineWidth=1.5; ctx.stroke();
     ctx.restore();
   }
 
@@ -363,12 +374,13 @@ function draw(){
   for(var j=0;j<S.orbs.length;j++){
     var o=S.orbs[j], ox=cx+o.off;
     var pu=0.5+0.5*Math.sin(S.t*3+o.ph);
+    var op=o.off>0?WARM:COOL;
     var og=ctx.createRadialGradient(ox,o.y,0,ox,o.y,14);
-    og.addColorStop(0,'rgba(160,255,235,0.55)');
-    og.addColorStop(1,'rgba(60,200,180,0)');
+    og.addColorStop(0,'rgba('+op.orb+',0.55)');
+    og.addColorStop(1,'rgba('+op.orb+',0)');
     ctx.fillStyle=og;
     ctx.beginPath(); ctx.arc(ox,o.y,14,0,TAU); ctx.fill();
-    ctx.strokeStyle='rgba(190,255,245,'+(0.75+0.2*pu)+')'; ctx.lineWidth=1.8;
+    ctx.strokeStyle='rgba('+op.orb+','+(0.75+0.2*pu)+')'; ctx.lineWidth=1.8;
     ctx.beginPath(); ctx.arc(ox,o.y,5.5+pu*1.2,0,TAU); ctx.stroke();
   }
 
@@ -381,8 +393,8 @@ function draw(){
   }
 
   // ships
-  ship(cx+S.dx, shipY, shipR, 1);
-  ship(cx-S.dx, shipY, shipR, 1);
+  ship(cx+S.dx, shipY, shipR, 1, WARM);   // right ship
+  ship(cx-S.dx, shipY, shipR, 1, COOL);   // left ship
 
   if(S.flash>0){
     ctx.fillStyle='rgba(255,120,90,'+(0.35*S.flash)+')';
