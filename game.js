@@ -1787,6 +1787,7 @@ try {
 // fullscreen and ask for a portrait lock on the first tap, and while the frame
 // is still landscape on a phone hold the run behind a short prompt.
 var gateTapped = false;
+var gateDismissed = false;
 var portraitGateEl = document.getElementById('portraitGate');
 var portraitGateNote = document.getElementById('portraitGateNote');
 var portraitGateBtn = document.getElementById('portraitGateBtn');
@@ -1813,6 +1814,9 @@ function deviceUpright() {
 function inFullscreen() {
   return !!(document.fullscreenElement || document.webkitFullscreenElement);
 }
+function fullscreenAvailable() {
+  return !!(container.requestFullscreen || container.webkitRequestFullscreen);
+}
 function tryPortraitFullscreen() {
   if (inFullscreen()) return;
   var req = container.requestFullscreen || container.webkitRequestFullscreen;
@@ -1834,14 +1838,26 @@ function tryPortraitFullscreen() {
 }
 function updatePortraitGate() {
   if (!portraitGateEl) return;
-  var show = phoneLike() && viewW > viewH;
+  var show = !gateDismissed && phoneLike() && viewW > viewH;
   if (show) {
     var upright = deviceUpright();
-    var note = upright
-      ? 'Tap to play upright, fullscreen.'
-      : 'Turn your phone upright to play.';
+    var canFullscreen = fullscreenAvailable();
+    var note;
+    var label;
+    if (canFullscreen) {
+      note = upright ? 'Tap to play upright, fullscreen.' : 'Turn your phone upright to play.';
+      label = 'FULLSCREEN';
+    } else {
+      // iPhone Safari has no element fullscreen, so there is nothing to rotate
+      // the frame with. Say so plainly and leave a way through.
+      note = 'Ringfall is a portrait game. This browser will not rotate the frame.';
+      label = 'PLAY ANYWAY';
+    }
     if (portraitGateNote && portraitGateNote.textContent !== note) portraitGateNote.textContent = note;
-    if (portraitGateBtn) portraitGateBtn.style.display = upright ? '' : 'none';
+    if (portraitGateBtn) {
+      if (portraitGateBtn.textContent !== label) portraitGateBtn.textContent = label;
+      portraitGateBtn.style.display = upright || !canFullscreen ? '' : 'none';
+    }
     if (phase === 'playing') pauseGame();
   }
   portraitGateEl.style.display = show ? 'flex' : 'none';
@@ -1867,7 +1883,9 @@ function onPointerDown(event) {
   if (target && target.closest && target.closest('[data-action]')) return;
   event.preventDefault();
   if (portraitGateEl && portraitGateEl.style.display !== 'none') {
-    tryPortraitFullscreen();
+    if (fullscreenAvailable()) tryPortraitFullscreen();
+    else gateDismissed = true;
+    updatePortraitGate();
     return;
   }
   if (!gateTapped) {
@@ -1920,7 +1938,11 @@ bindButton(document.getElementById('bootRetryBtn'), function () {
   resetWorld('ready');
 });
 bindButton(portraitGateBtn, function () {
-  tryPortraitFullscreen();
+  if (fullscreenAvailable()) {
+    tryPortraitFullscreen();
+  } else {
+    gateDismissed = true;
+  }
   updatePortraitGate();
 });
 
