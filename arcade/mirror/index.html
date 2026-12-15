@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#04060a">
+<title>Mirror</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;background:#04060a;overflow:hidden;
+  touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#cfe9f5}
+#c{display:block;width:100%;height:100%}
+.hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 16px) 20px 0;
+  display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:3;
+  font-variant-numeric:tabular-nums;text-transform:uppercase}
+.hud .lbl{opacity:.42;font-size:9px;letter-spacing:.22em;margin-bottom:5px}
+.hud .val{font-size:22px;font-weight:600;letter-spacing:.04em;color:#e8fbff}
+.card{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:32px 26px;z-index:5;
+  background:radial-gradient(120% 80% at 50% 42%,rgba(6,14,24,.62),rgba(2,4,8,.95))}
+.hide{display:none}
+h1{font-size:30px;letter-spacing:.4em;margin:0 0 10px .4em;font-weight:700;color:#e8fbff;
+  text-shadow:0 0 24px rgba(90,220,255,.55)}
+.sub{font-size:13px;line-height:1.6;color:#87aec1;max-width:290px;margin:0 0 24px}
+.rules{font-size:15px;line-height:1.7;color:#d5ecf7;max-width:300px;margin:0}
+.rules b{color:#7fe6ff;font-weight:600}
+.best{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#5f8698;margin-top:18px}
+.go{margin-top:30px;font-size:12px;letter-spacing:.26em;text-transform:uppercase;color:#7fe6ff;
+  animation:pulse 1.9s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
+.tag{font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:#ff8a6a;margin-bottom:6px}
+.score{font-size:46px;font-weight:600;margin:0;color:#e8fbff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="hud">
+  <div><div class="lbl">Score</div><div class="val" id="score">0</div></div>
+  <div style="text-align:right"><div class="lbl">Best</div><div class="val" id="bestHud">0</div></div>
+</div>
+
+<div class="card" id="start">
+  <h1>MIRROR</h1>
+  <div class="sub">Two ships, one hand. They move as one, mirrored across the line.</div>
+  <div class="rules"><b>Drag</b> anywhere to slide both ships.<br>Rocks only fall on one side. Thread them.</div>
+  <div class="best" id="bestStart"></div>
+  <div class="go">Tap to start</div>
+</div>
+
+<div class="card hide" id="over">
+  <div class="tag">Collision</div>
+  <div class="score" id="finalScore">0</div>
+  <div class="best" id="bestEnd"></div>
+  <div class="go">Tap to retry</div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+var elScore=document.getElementById('score'), elBestHud=document.getElementById('bestHud');
+var elStart=document.getElementById('start'), elOver=document.getElementById('over');
+var elBestStart=document.getElementById('bestStart'), elBestEnd=document.getElementById('bestEnd');
+var elFinal=document.getElementById('finalScore');
+var TAU=Math.PI*2;
+
+var w=0,h=0,dpr=1,cx=0,maxOff=100,shipY=0,shipR=11;
+var S={
+  state:'start', score:0, best:0, dx:0, t:0, rocks:[], orbs:[],
+  spawnT:0, orbT:0, speed:300, stars:[], shake:0, flash:0
+};
+
+function loadBest(){ try{ S.best=parseInt(localStorage.getItem('mirror.best')||'0',10)||0; }catch(e){ S.best=0; } }
+function saveBest(){ try{ localStorage.setItem('mirror.best',String(S.best)); }catch(e){} }
+
+function resize(){
+  w=window.innerWidth; h=window.innerHeight;
+  dpr=Math.min(window.devicePixelRatio||1,2);
+  cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr);
+  cv.style.width=w+'px'; cv.style.height=h+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  cx=w/2;
+  maxOff=Math.min(w*0.35, w/2-26);
+  shipY=h*0.76;
+  shipR=Math.max(9,Math.min(w,h)*0.028);
+  if(!S.stars.length){
+    for(var i=0;i<48;i++) S.stars.push({x:Math.random()*w,y:Math.random()*h,s:0.6+Math.random()*1.6});
+  }
+}
+window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',function(){ setTimeout(resize,120); });
+
+var AC=null;
+function audio(){ if(AC) return AC; try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ AC=null; } return AC; }
+function beep(f1,f2,dur,type,vol){
+  var ac=audio(); if(!ac) return;
+  try{
+    var o=ac.createOscillator(), gn=ac.createGain();
+    o.type=type||'sine';
+    o.frequency.setValueAtTime(f1,ac.currentTime);
+    o.frequency.exponentialRampToValueAtTime(Math.max(40,f2),ac.currentTime+dur);
+    gn.gain.setValueAtTime(vol||0.1,ac.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+dur);
+    o.connect(gn); gn.connect(ac.destination); o.start(); o.stop(ac.currentTime+dur+0.02);
+  }catch(e){}
+}
+
+function newRun(){
+  S.state='play'; S.score=0; S.dx=0; S.t=0; S.rocks=[]; S.orbs=[]; S.spawnT=0.6; S.orbT=1.2;
+  S.speed=300; S.shake=0; S.flash=0;
+  syncHud();
+}
+function syncHud(){ elScore.textContent=Math.floor(S.score); elBestHud.textContent=S.best; }
+function die(){
+  S.state='over';
+  var sc=Math.floor(S.score);
+  if(sc>S.best){ S.best=sc; saveBest(); }
+  elFinal.textContent=sc; elBestEnd.textContent='Best '+S.best;
+  elOver.classList.remove('hide'); S.shake=0.6; S.flash=1;
+  beep(200,40,0.5,'sawtooth',0.17);
+  syncHud();
+}
+function showStart(){
+  S.state='start';
+  elBestStart.textContent = S.best>0?('Best '+S.best):'';
+  elOver.classList.add('hide'); elStart.classList.remove('hide');
+}
+
+/* ---------- spawning ---------- */
+function spawnRock(){
+  var side=Math.random()<0.5?-1:1;
+  var off=(0.16+Math.random()*0.84)*maxOff*side;
+  var sz=shipR*(1.5+Math.random()*0.7);
+  S.rocks.push({off:off,y:-sz*1.6,sz:sz,rot:Math.random()*TAU,spin:(Math.random()-0.5)*1.4,
+    verts:(function(){
+      var n=6+((Math.random()*3)|0), v=[];
+      for(var i=0;i<n;i++) v.push(0.72+Math.random()*0.42);
+      return v;
+    })()});
+}
+function spawnOrb(){
+  var side=Math.random()<0.5?-1:1;
+  S.orbs.push({off:(0.2+Math.random()*0.8)*maxOff*side, y:-20, ph:Math.random()*TAU});
+}
+
+/* ---------- input ---------- */
+var drag={on:false,x:0,dx0:0};
+function down(e){
+  if(e&&e.preventDefault) e.preventDefault();
+  audio();
+  if(S.state==='start'){ elStart.classList.add('hide'); newRun(); return; }
+  if(S.state==='over'){ elOver.classList.add('hide'); newRun(); return; }
+  drag.on=true; drag.x=(e.touches?e.touches[0].clientX:e.clientX); drag.dx0=S.dx;
+}
+function move(e){
+  if(!drag.on||S.state!=='play') return;
+  var x=(e.touches?e.touches[0].clientX:e.clientX);
+  S.dx=Math.max(-maxOff,Math.min(maxOff,drag.dx0+(x-drag.x)));
+}
+function up(){ drag.on=false; }
+document.addEventListener('pointerdown',down,{passive:false});
+document.addEventListener('pointermove',move,{passive:false});
+document.addEventListener('pointerup',up);
+document.addEventListener('pointercancel',up);
+window.addEventListener('keydown',function(e){
+  var k=e.key;
+  if(k===' '||k==='Enter'){
+    e.preventDefault();
+    if(S.state==='start'){ elStart.classList.add('hide'); newRun(); }
+    else if(S.state==='over'){ elOver.classList.add('hide'); newRun(); }
+  }
+  if(k==='ArrowLeft'||k==='a') S.dx=Math.max(-maxOff,S.dx-maxOff*0.12);
+  if(k==='ArrowRight'||k==='d') S.dx=Math.min(maxOff,S.dx+maxOff*0.12);
+});
+
+/* ---------- update ---------- */
+function update(dt){
+  S.t+=dt;
+  if(S.shake>0) S.shake=Math.max(0,S.shake-dt);
+  if(S.flash>0) S.flash=Math.max(0,S.flash-dt*2);
+  for(var s=0;s<S.stars.length;s++){
+    var st=S.stars[s];
+    st.y += (S.state==='play'? S.speed*0.35*dt : 26*dt);
+    if(st.y>h){ st.y=-2; st.x=Math.random()*w; }
+  }
+  if(S.state!=='play') return;
+
+  S.score += dt*11;
+  S.speed = Math.min(720, 300 + S.t*7.5);
+
+  // spawn
+  S.spawnT-=dt;
+  if(S.spawnT<=0){
+    spawnRock();
+    if(S.t>12 && Math.random()<0.30) spawnRock();
+    S.spawnT=Math.max(0.40, 0.95 - S.t*0.008);
+  }
+  S.orbT-=dt;
+  if(S.orbT<=0){ if(S.orbs.length<3) spawnOrb(); S.orbT=1.6+Math.random()*1.4; }
+
+  var a={x:cx+S.dx,y:shipY}, b={x:cx-S.dx,y:shipY};
+
+  for(var i=S.rocks.length-1;i>=0;i--){
+    var r=S.rocks[i];
+    r.y += S.speed*dt;
+    r.rot += r.spin*dt;
+    if(r.y-r.sz>h+40){ S.rocks.splice(i,1); continue; }
+    var rx=cx+r.off;
+    var ship = r.off>0? a : b;
+    var dd=Math.hypot(rx-ship.x, r.y-ship.y);
+    if(dd < r.sz*0.78 + shipR*0.82){ die(); return; }
+  }
+  for(var j=S.orbs.length-1;j>=0;j--){
+    var o=S.orbs[j];
+    o.y += S.speed*dt*0.86;
+    if(o.y>h+30){ S.orbs.splice(j,1); continue; }
+    var ox=cx+o.off;
+    var sh = o.off>0? a : b;
+    if(Math.hypot(ox-sh.x,o.y-sh.y) < shipR*1.5+8){
+      S.orbs.splice(j,1); S.score+=12; syncHud(); beep(920,1500,0.09,'sine',0.08);
+    }
+  }
+  syncHud();
+}
+
+/* ---------- draw ---------- */
+function ship(x,y,r,glow){
+  ctx.save(); ctx.translate(x,y);
+  var g=ctx.createRadialGradient(0,0,0,0,0,r*3.2);
+  g.addColorStop(0,'rgba(140,235,255,'+(glow*0.42)+')');
+  g.addColorStop(1,'rgba(70,170,255,0)');
+  ctx.fillStyle=g;
+  ctx.beginPath(); ctx.arc(0,0,r*3.2,0,TAU); ctx.fill();
+  ctx.fillStyle='#eafcff';
+  ctx.beginPath();
+  ctx.moveTo(0,-r*1.35); ctx.lineTo(r*0.95,r*0.95); ctx.lineTo(0,r*0.45); ctx.lineTo(-r*0.95,r*0.95);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function draw(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle='#04060a'; ctx.fillRect(0,0,w,h);
+  var shx=0,shy=0;
+  if(S.shake>0){ shx=(Math.random()-0.5)*S.shake*16; shy=(Math.random()-0.5)*S.shake*16; }
+  ctx.save(); ctx.translate(shx,shy);
+
+  // stars
+  for(var s=0;s<S.stars.length;s++){
+    var st=S.stars[s];
+    ctx.fillStyle='rgba(150,205,235,'+(0.10+st.s*0.10)+')';
+    ctx.fillRect(st.x,st.y,st.s,st.s*1.6);
+  }
+
+  // centre line
+  var lg=ctx.createLinearGradient(0,0,0,h);
+  lg.addColorStop(0,'rgba(90,220,255,0)');
+  lg.addColorStop(0.5,'rgba(90,220,255,0.30)');
+  lg.addColorStop(1,'rgba(90,220,255,0)');
+  ctx.strokeStyle=lg; ctx.lineWidth=1.4;
+  ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,h); ctx.stroke();
+  ctx.setLineDash([2,10]);
+  ctx.strokeStyle='rgba(120,230,255,0.18)';
+  ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,h); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // rocks
+  for(var i=0;i<S.rocks.length;i++){
+    var r=S.rocks[i], rx=cx+r.off;
+    ctx.save(); ctx.translate(rx,r.y); ctx.rotate(r.rot);
+    var rg=ctx.createRadialGradient(0,0,0,0,0,r.sz*2.2);
+    rg.addColorStop(0,'rgba(255,150,70,0.28)');
+    rg.addColorStop(1,'rgba(200,90,30,0)');
+    ctx.fillStyle=rg;
+    ctx.beginPath(); ctx.arc(0,0,r.sz*2.2,0,TAU); ctx.fill();
+    ctx.beginPath();
+    for(var v=0;v<r.verts.length;v++){
+      var ang=v/r.verts.length*TAU, rr=r.sz*r.verts[v];
+      if(v===0) ctx.moveTo(rr*Math.cos(ang),rr*Math.sin(ang));
+      else ctx.lineTo(rr*Math.cos(ang),rr*Math.sin(ang));
+    }
+    ctx.closePath();
+    ctx.fillStyle='#3a2418';
+    ctx.fill();
+    ctx.strokeStyle='rgba(255,160,90,0.85)'; ctx.lineWidth=1.6; ctx.stroke();
+    ctx.restore();
+  }
+
+  // orbs
+  for(var j=0;j<S.orbs.length;j++){
+    var o=S.orbs[j], ox=cx+o.off;
+    var pu=0.5+0.5*Math.sin(S.t*3+o.ph);
+    var og=ctx.createRadialGradient(ox,o.y,0,ox,o.y,14);
+    og.addColorStop(0,'rgba(160,255,235,0.55)');
+    og.addColorStop(1,'rgba(60,200,180,0)');
+    ctx.fillStyle=og;
+    ctx.beginPath(); ctx.arc(ox,o.y,14,0,TAU); ctx.fill();
+    ctx.strokeStyle='rgba(190,255,245,'+(0.75+0.2*pu)+')'; ctx.lineWidth=1.8;
+    ctx.beginPath(); ctx.arc(ox,o.y,5.5+pu*1.2,0,TAU); ctx.stroke();
+  }
+
+  // ships
+  ship(cx+S.dx, shipY, shipR, 1);
+  ship(cx-S.dx, shipY, shipR, 1);
+
+  if(S.flash>0){
+    ctx.fillStyle='rgba(255,120,90,'+(0.35*S.flash)+')';
+    ctx.fillRect(0,0,w,h);
+  }
+  ctx.restore();
+}
+
+var last=0;
+function frame(ts){
+  if(!last) last=ts;
+  var dt=Math.min(0.05,(ts-last)/1000);
+  last=ts;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+
+loadBest(); resize(); showStart(); syncHud();
+requestAnimationFrame(frame);
+window.__mirror={S:S,newRun:newRun};
+})();
+</script>
+</body>
+</html>
