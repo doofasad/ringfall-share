@@ -65,7 +65,7 @@ var elBestStart=document.getElementById('bestStart'), elBestEnd=document.getElem
 var elFinal=document.getElementById('finalScore');
 var TAU=Math.PI*2;
 
-var w=0,h=0,dpr=1,cx=0,maxOff=100,shipY=0,shipR=11;
+var w=0,h=0,dpr=1,cx=0,maxOff=100,shipY=0,shipR=11,dxMin=12;
 var S={
   state:'start', score:0, best:0, dx:0, t:0, rocks:[], orbs:[],
   spawnT:0, orbT:0, speed:300, stars:[], shake:0, flash:0
@@ -84,6 +84,9 @@ function resize(){
   maxOff=Math.min(w*0.35, w/2-26);
   shipY=h*0.76;
   shipR=Math.max(9,Math.min(w,h)*0.028);
+  // each ship is confined to its own half: its own disc edge is the limit, plus 1px clear of the line
+  dxMin=shipR+1;
+  if(maxOff<dxMin+4) maxOff=dxMin+4;
   if(!S.stars.length){
     for(var i=0;i<48;i++) S.stars.push({x:Math.random()*w,y:Math.random()*h,s:0.6+Math.random()*1.6});
   }
@@ -107,7 +110,7 @@ function beep(f1,f2,dur,type,vol){
 }
 
 function newRun(){
-  S.state='play'; S.score=0; S.dx=0; S.t=0; S.rocks=[]; S.orbs=[]; S.spawnT=0.6; S.orbT=1.2;
+  S.state='play'; S.score=0; S.dx=dxMin; S.t=0; S.rocks=[]; S.orbs=[]; S.spawnT=0.6; S.orbT=1.2;
   S.speed=300; S.shake=0; S.flash=0;
   syncHud();
 }
@@ -156,7 +159,7 @@ function down(e){
 function move(e){
   if(!drag.on||S.state!=='play') return;
   var x=(e.touches?e.touches[0].clientX:e.clientX);
-  S.dx=Math.max(-maxOff,Math.min(maxOff,drag.dx0+(x-drag.x)));
+  S.dx=Math.max(dxMin,Math.min(maxOff,drag.dx0+(x-drag.x)));
 }
 function up(){ drag.on=false; }
 document.addEventListener('pointerdown',down,{passive:false});
@@ -170,7 +173,7 @@ window.addEventListener('keydown',function(e){
     if(S.state==='start'){ elStart.classList.add('hide'); newRun(); }
     else if(S.state==='over'){ elOver.classList.add('hide'); newRun(); }
   }
-  if(k==='ArrowLeft'||k==='a') S.dx=Math.max(-maxOff,S.dx-maxOff*0.12);
+  if(k==='ArrowLeft'||k==='a') S.dx=Math.max(dxMin,S.dx-maxOff*0.12);
   if(k==='ArrowRight'||k==='d') S.dx=Math.min(maxOff,S.dx+maxOff*0.12);
 });
 
@@ -199,7 +202,13 @@ function update(dt){
   S.orbT-=dt;
   if(S.orbT<=0){ if(S.orbs.length<3) spawnOrb(); S.orbT=1.6+Math.random()*1.4; }
 
+  // a ship's side is read off its actual position, not assumed from the drag sign
+  S.dx=Math.max(dxMin,Math.min(maxOff,S.dx));
   var a={x:cx+S.dx,y:shipY}, b={x:cx-S.dx,y:shipY};
+  a.side = a.x>cx? 1 : (a.x<cx? -1 : 0);
+  b.side = b.x>cx? 1 : (b.x<cx? -1 : 0);
+  if(a.side===0||b.side===0){ /* should be impossible after the clamp */ }
+  var ships=[a,b];
 
   for(var i=S.rocks.length-1;i>=0;i--){
     var r=S.rocks[i];
@@ -207,17 +216,27 @@ function update(dt){
     r.rot += r.spin*dt;
     if(r.y-r.sz>h+40){ S.rocks.splice(i,1); continue; }
     var rx=cx+r.off;
-    var ship = r.off>0? a : b;
-    var dd=Math.hypot(rx-ship.x, r.y-ship.y);
-    if(dd < r.sz*0.78 + shipR*0.82){ die(); return; }
+    var rockSide = r.off>0? 1 : -1;
+    for(var si=0;si<ships.length;si++){
+      var ship=ships[si];
+      if(ship.side!==rockSide) continue;   // only the ship on this side can be hit
+      var dd=Math.hypot(rx-ship.x, r.y-ship.y);
+      if(dd < r.sz*0.78 + shipR*0.82){ die(); return; }
+    }
   }
   for(var j=S.orbs.length-1;j>=0;j--){
     var o=S.orbs[j];
     o.y += S.speed*dt*0.86;
     if(o.y>h+30){ S.orbs.splice(j,1); continue; }
     var ox=cx+o.off;
-    var sh = o.off>0? a : b;
-    if(Math.hypot(ox-sh.x,o.y-sh.y) < shipR*1.5+8){
+    var orbSide = o.off>0? 1 : -1;
+    var taken=false;
+    for(var sj=0;sj<ships.length;sj++){
+      var sh=ships[sj];
+      if(sh.side!==orbSide) continue;      // only the ship on this side can collect
+      if(Math.hypot(ox-sh.x,o.y-sh.y) < shipR*1.5+8){ taken=true; break; }
+    }
+    if(taken){
       S.orbs.splice(j,1); S.score+=12; syncHud(); beep(920,1500,0.09,'sine',0.08);
     }
   }
