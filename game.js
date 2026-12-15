@@ -277,6 +277,7 @@ var wreckChunks = [];
 var floaters = [];
 
 var nextGateAngle = 0;
+var spawnSkipped = 0;
 var lastBlocked = 0;
 var blockedRunLength = 0;
 var crashAt = 0;
@@ -620,6 +621,31 @@ function setPhaseUi(next) {
 }
 
 // ---- spawning: one ring blocked per gate, the other always clear ----
+// Rocks are never stacked. Two hazards in the same lane always keep a clear
+// gap between their drawn edges, and a pickup is never buried inside a rock.
+// A spot that cannot be cleared is skipped rather than forced.
+function rockRadiusPx(sizeFactor) { return Math.max(10, unit() * 0.046) * sizeFactor * 0.86; }
+function orbRadiusPx() { return Math.max(8, unit() * 0.028) * 1.9; }
+function spawnGapPx() { return Math.max(4, unit() * 0.012); }
+function spotClear(ring, angle, radius) {
+  var gap = spawnGapPx();
+  var p = ringPos(angle, ring);
+  var i, q, d;
+  for (i = 0; i < shards.length; i += 1) {
+    // only the same lane matters: lanes may line up, that is a fair squeeze
+    if (shards[i].ring !== ring) continue;
+    q = ringPos(shards[i].angle, shards[i].ring);
+    d = Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+    if (d < rockRadiusPx(shards[i].sizeFactor) + radius + gap) return false;
+  }
+  for (i = 0; i < orbs.length; i += 1) {
+    if (orbs[i].taken) continue;
+    q = ringPos(orbs[i].angle, orbs[i].ring);
+    d = Math.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
+    if (d < orbRadiusPx() + radius + gap) return false;
+  }
+  return true;
+}
 function spawnGate(atAngle) {
   var blocked = Math.random() < 0.5 ? 0 : 1;
   if (blocked === lastBlocked && blockedRunLength >= 2) { blocked = blocked === 0 ? 1 : 0; }
@@ -629,28 +655,47 @@ function spawnGate(atAngle) {
   var count = objectCount();
   var stepAngle = 0.17;
   var clusterWidth = (count - 1) * stepAngle;
+  var nudges = [0, 0.06, -0.06, 0.12, -0.12, 0.18, -0.18];
   for (var i = 0; i < count; i += 1) {
-    shards.push({
-      angle: atAngle - clusterWidth / 2 + i * stepAngle + (Math.random() * 0.04 - 0.02),
-      ring: blocked,
-      sizeFactor: 0.9 + Math.random() * 0.25,
-      close: false,
-      awarded: false
-    });
+    var sizeFactor = 0.9 + Math.random() * 0.25;
+    var want = atAngle - clusterWidth / 2 + i * stepAngle + (Math.random() * 0.04 - 0.02);
+    var rockR = rockRadiusPx(sizeFactor);
+    var placed = false;
+    for (var t = 0; t < nudges.length && !placed; t += 1) {
+      var spot = want + nudges[t];
+      if (!spotClear(blocked, spot, rockR)) continue;
+      shards.push({
+        angle: spot,
+        ring: blocked,
+        sizeFactor: sizeFactor,
+        close: false,
+        awarded: false
+      });
+      placed = true;
+    }
+    if (!placed) spawnSkipped += 1;
   }
   var baitOnBlocked = Math.random() < 0.68;
   var orbRing = baitOnBlocked ? blocked : (blocked === 0 ? 1 : 0);
   var orbAngle = orbRing === blocked ? atAngle - clusterWidth / 2 - 0.55 : atAngle - 0.22;
-  orbs.push({
-    angle: orbAngle,
-    ring: orbRing,
-    taken: false,
-    seed: Math.random() * TAU,
-    // fixed at spawn so the piece never flickers mid-flight
-    variant: (Math.random() * DEBRIS_KEYS.length) | 0,
-    // slow, one direction per piece: salvage turning, never a tumbling rock
-    drift: (Math.random() < 0.5 ? -1 : 1) * (0.00026 + Math.random() * 0.00012)
-  });
+  var orbR = orbRadiusPx();
+  var orbPlaced = false;
+  for (var ot = 0; ot < nudges.length && !orbPlaced; ot += 1) {
+    var oSpot = orbAngle + nudges[ot] * 1.5;
+    if (!spotClear(orbRing, oSpot, orbR)) continue;
+    orbs.push({
+      angle: oSpot,
+      ring: orbRing,
+      taken: false,
+      seed: Math.random() * TAU,
+      // fixed at spawn so the piece never flickers mid-flight
+      variant: (Math.random() * DEBRIS_KEYS.length) | 0,
+      // slow, one direction per piece: salvage turning, never a tumbling rock
+      drift: (Math.random() < 0.5 ? -1 : 1) * (0.00026 + Math.random() * 0.00012)
+    });
+    orbPlaced = true;
+  }
+  if (!orbPlaced) spawnSkipped += 1;
 
   var spacing = angularSpeed() * gateInterval() * (1 + Math.random() * 0.12);
   nextGateAngle = atAngle + spacing;
@@ -691,6 +736,7 @@ function resetWorld(toPhase) {
   floaters = [];
   lastBlocked = 0;
   blockedRunLength = 0;
+  spawnSkipped = 0;
   recorded = false;
   lostUiShown = false;
   finalStats = null;
@@ -954,7 +1000,7 @@ function drawRingTrack(radius, active) {
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(56, 189, 248, 0.13)' : 'rgba(96, 165, 250, 0.06)';
-  ctx.lineWidth = Math.max(9, u * 0.045);
+  ctx.lineWidth = Math.max(6, u * 0.030);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius - Math.max(4, u * 0.022), 0, TAU);
@@ -967,12 +1013,12 @@ function drawRingTrack(radius, active) {
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(110, 230, 255, 0.20)' : 'rgba(150, 200, 255, 0.10)';
-  ctx.lineWidth = Math.max(2, u * 0.008);
+  ctx.lineWidth = Math.max(2, u * 0.0053);
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(c.x, c.y, radius, 0, TAU);
   ctx.strokeStyle = active ? 'rgba(125, 230, 255, 0.85)' : 'rgba(165, 205, 255, 0.28)';
-  ctx.lineWidth = Math.max(2, u * 0.008);
+  ctx.lineWidth = Math.max(2, u * 0.0053);
   ctx.setLineDash([Math.max(5, u * 0.02), Math.max(6, u * 0.024)]);
   ctx.lineDashOffset = dashOffset;
   if (active) { ctx.shadowColor = 'rgba(80, 200, 255, 0.7)'; ctx.shadowBlur = 10; }
@@ -986,7 +1032,7 @@ function drawRingTrack(radius, active) {
     ctx.beginPath();
     ctx.arc(c.x, c.y, radius, start, start + 0.22);
     ctx.strokeStyle = active ? 'rgba(190, 242, 255, 0.95)' : 'rgba(147, 197, 253, 0.35)';
-    ctx.lineWidth = Math.max(2.5, u * 0.011);
+    ctx.lineWidth = Math.max(2, u * 0.0073);
     ctx.lineCap = 'round';
     if (active) { ctx.shadowColor = 'rgba(80, 200, 255, 0.8)'; ctx.shadowBlur = 8; }
     ctx.stroke();
